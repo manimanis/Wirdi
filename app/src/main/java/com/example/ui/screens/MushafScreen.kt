@@ -1090,7 +1090,8 @@ private fun MushafSinglePage(
                             SurahHeaderCartouche(
                                 surahName = surah.nameAr,
                                 revelationType = surah.revelationType,
-                                ayahCount = surah.ayahCount
+                                ayahCount = surah.ayahCount,
+                                quranFontFamily = quranFontFamily
                             )
                             // Show Bismillah before Surah (except Al-Fatiha where it is Ayah 1, and At-Tawbah 9)
                             if (surahId != 1 && surahId != 9) {
@@ -1098,6 +1099,7 @@ private fun MushafSinglePage(
                                     text = QuranBundledAyahs.BISMILLAH_UTHMANI,
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontFamily = quranFontFamily,
+                                        fontWeight = FontWeight.Normal,
                                         fontSize = (fontSizeSp + 1f).sp,
                                         lineHeight = (fontSizeSp * 1.85f).sp
                                     ),
@@ -1121,7 +1123,8 @@ private fun MushafSinglePage(
                                     activeTilawaAyahNum,
                                     inkColor,
                                     goldColor,
-                                    highlightColor
+                                    highlightColor,
+                                    quranFontFamily
                                 ) {
                                     buildAnnotatedString {
                                         surahAyahs.forEach { ayah ->
@@ -1132,7 +1135,11 @@ private fun MushafSinglePage(
                                             val link = LinkAnnotation.Clickable(
                                                 tag = "ayah_${ayah.id}",
                                                 styles = TextLinkStyles(
-                                                    style = SpanStyle(color = inkColor, background = bg)
+                                                    style = SpanStyle(
+                                                        color = inkColor,
+                                                        background = bg,
+                                                        fontFamily = quranFontFamily
+                                                    )
                                                 ),
                                                 linkInteractionListener = { onAyahClick(ayah) }
                                             )
@@ -1141,7 +1148,8 @@ private fun MushafSinglePage(
                                                 withStyle(
                                                     SpanStyle(
                                                         color = goldColor,
-                                                        background = bg
+                                                        background = bg,
+                                                        fontFamily = quranFontFamily
                                                     )
                                                 ) {
                                                     append(ArabicNormalizer.formatAyahEndMark(ayah.ayahNumber))
@@ -1155,6 +1163,7 @@ private fun MushafSinglePage(
                                     text = paragraphText,
                                     style = MaterialTheme.typography.bodyLarge.copy(
                                         fontFamily = quranFontFamily,
+                                        fontWeight = FontWeight.Normal,
                                         fontSize = fontSizeSp.sp,
                                         lineHeight = (fontSizeSp * 2.05f).sp
                                     ),
@@ -1186,10 +1195,10 @@ private fun MushafSinglePage(
                                                 .testTag("ayah_${ayah.surahId}_${ayah.ayahNumber}"),
                                             color = if (isHighlighted) extra.ayahHighlight else Color.Transparent
                                         ) {
-                                            val verseAnnotated = remember(ayah, extra.gold, MaterialTheme.colorScheme.onSurface) {
+                                            val verseAnnotated = remember(ayah, extra.gold, MaterialTheme.colorScheme.onSurface, quranFontFamily) {
                                                 buildAnnotatedString {
                                                     append(ayah.textUthmani)
-                                                    withStyle(SpanStyle(color = extra.gold)) {
+                                                    withStyle(SpanStyle(color = extra.gold, fontFamily = quranFontFamily)) {
                                                         append(ArabicNormalizer.formatAyahEndMark(ayah.ayahNumber))
                                                     }
                                                 }
@@ -1198,6 +1207,7 @@ private fun MushafSinglePage(
                                                 text = verseAnnotated,
                                                 style = MaterialTheme.typography.bodyLarge.copy(
                                                     fontFamily = quranFontFamily,
+                                                    fontWeight = FontWeight.Normal,
                                                     fontSize = fontSizeSp.sp,
                                                     lineHeight = (fontSizeSp * 2.0f).sp
                                                 ),

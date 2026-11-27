@@ -9,25 +9,22 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.preferences.QuranFontStyle
 
-val QuranFontFamily = FontFamily(
-    Font(R.font.amiri_quran, FontWeight.Normal)
+private fun staticArabicFontFamily(resId: Int): FontFamily = FontFamily(
+    Font(resId, FontWeight.Normal),
+    Font(resId, FontWeight.Medium),
+    Font(resId, FontWeight.SemiBold),
+    Font(resId, FontWeight.Bold)
 )
 
-val ScheherazadeFontFamily = FontFamily(
-    Font(R.font.scheherazade_new, FontWeight.Normal)
-)
+val QuranFontFamily = staticArabicFontFamily(R.font.amiri_quran)
 
-val AmiriClassicFontFamily = FontFamily(
-    Font(R.font.amiri, FontWeight.Normal)
-)
+val ScheherazadeFontFamily = staticArabicFontFamily(R.font.scheherazade_new)
 
-val NotoNaskhFontFamily = FontFamily(
-    Font(R.font.noto_naskh_arabic, FontWeight.Normal)
-)
+val AmiriClassicFontFamily = staticArabicFontFamily(R.font.amiri)
 
-val LateefFontFamily = FontFamily(
-    Font(R.font.lateef, FontWeight.Normal)
-)
+val NotoNaskhFontFamily = staticArabicFontFamily(R.font.noto_naskh_arabic)
+
+val LateefFontFamily = staticArabicFontFamily(R.font.lateef)
 
 fun QuranFontStyle.toFontFamily(): FontFamily = when (this) {
     QuranFontStyle.AMIRI_QURAN -> QuranFontFamily

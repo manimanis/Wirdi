@@ -162,7 +162,8 @@ class WirdiRepository(
     /** Dynamic duration recalculation mid-Khatma over remaining unread pages. */
     suspend fun recalibrateActivePlanDuration(
         newRemainingDays: Int,
-        splitMode: SplitMode
+        splitMode: SplitMode,
+        startDateEpochDay: Long = HijriDateFormatter.todayEpochDay()
     ) = withContext(Dispatchers.IO) {
         val plan = khatmaDao.getActivePlan() ?: return@withContext
         val allWirds = khatmaDao.getWirdsForPlan(plan.id)
@@ -171,12 +172,11 @@ class WirdiRepository(
         if (uncompleted.isEmpty()) return@withContext
 
         val nextUnreadPage = uncompleted.minOf { it.startPage }
-        val today = HijriDateFormatter.todayEpochDay()
         val newSegments = WirdPlannerEngine.recalculateRemaining(
             completedCount = completed.size,
             nextUnreadPage = nextUnreadPage,
             newRemainingDays = newRemainingDays,
-            startDateEpochDay = today,
+            startDateEpochDay = startDateEpochDay,
             splitMode = splitMode,
             pageWeights = getEffectivePageWeights()
         )
@@ -195,10 +195,12 @@ class WirdiRepository(
             }
         )
         val totalNewDays = completed.size + newSegments.size
+        val updatedStartDate = if (completed.isEmpty()) startDateEpochDay else plan.startDate
         khatmaDao.updatePlan(
             plan.copy(
                 totalDays = totalNewDays,
-                splitMode = splitMode.dbValue
+                splitMode = splitMode.dbValue,
+                startDate = updatedStartDate
             )
         )
     }

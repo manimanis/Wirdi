@@ -287,8 +287,8 @@ fun WirdiApp(
                                 onCreatePlan = { title, days, startEpoch, startPage, mode ->
                                     viewModel.createKhatmaPlan(title, days, startEpoch, startPage, mode)
                                 },
-                                onRecalibrateActivePlan = { days, mode ->
-                                    viewModel.recalibrateActivePlan(days, mode)
+                                onRecalibrateActivePlan = { days, startEpoch, mode ->
+                                    viewModel.recalibrateActivePlan(days, mode, startEpoch)
                                 },
                                 onOpenWirdInMushaf = { startPage ->
                                     viewModel.setCurrentMushafPage(startPage)

@@ -16,20 +16,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,6 +45,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,11 +69,12 @@ import com.example.domain.WirdPlannerEngine
 import com.example.ui.theme.LocalWirdiColors
 import com.example.ui.viewmodel.WirdiUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlannerScreen(
     uiState: WirdiUiState,
     onCreatePlan: (title: String, days: Int, startDateEpochDay: Long, startPage: Int, mode: SplitMode) -> Unit,
-    onRecalibrateActivePlan: (newRemainingDays: Int, mode: SplitMode) -> Unit,
+    onRecalibrateActivePlan: (newRemainingDays: Int, startDateEpochDay: Long, mode: SplitMode) -> Unit,
     onOpenWirdInMushaf: (Int) -> Unit,
     onToggleWirdCompleted: (DailyWirdEntity, Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -74,14 +85,17 @@ fun PlannerScreen(
 
     var selectedDays by remember { mutableIntStateOf(dash.activePlan?.totalDays ?: 14) }
     var customDaysInput by remember(selectedDays) { mutableStateOf(selectedDays.toString()) }
-    var startOffsetDays by remember { mutableIntStateOf(0) } // 0 = Today, 1 = Tomorrow, etc.
+    var selectedStartEpochDay by remember { mutableLongStateOf(dash.activePlan?.startDate ?: today) }
     var startPage by remember { mutableIntStateOf(1) }
     var startPageInput by remember(startPage) { mutableStateOf(startPage.toString()) }
     var selectedSplitMode by remember { mutableStateOf(uiState.preferences.defaultSplitMode) }
     var planTitle by remember { mutableStateOf("") }
     var showNewPlanEditor by remember { mutableStateOf(dash.activePlan == null) }
+    var showStartDatePicker by remember { mutableStateOf(false) }
+    var applyDatePickerDirectlyToActivePlan by remember { mutableStateOf(false) }
 
-    val startEpochDay = today + startOffsetDays
+    val startEpochDay = selectedStartEpochDay
+    val expectedEndEpochDay = startEpochDay + (selectedDays - 1).coerceAtLeast(0)
     val preview = remember(selectedDays, startPage) {
         WirdPlannerEngine.previewPlan(totalDays = selectedDays, startPage = startPage)
     }
@@ -198,33 +212,116 @@ fun PlannerScreen(
                                 )
                             }
 
-                            // Start Date Selector (Today / Tomorrow / +3 days / +7 days)
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            // Start Date Selector (Interactive Calendar Picker + Quick Presets + Day Stepper)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("يوم البدء", style = MaterialTheme.typography.labelLarge)
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            applyDatePickerDirectlyToActivePlan = false
+                                            showStartDatePicker = true
+                                        }
+                                        .testTag("planner_pick_start_date_button"),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
                                 ) {
-                                    Icon(
-                                        Icons.Filled.CalendarMonth,
-                                        null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text("تاريخ البدء:", style = MaterialTheme.typography.labelLarge)
-                                    Text(
-                                        text = "${HijriDateFormatter.formatHijriArabic(startEpochDay)} (${
-                                            HijriDateFormatter.formatShortGregorianArabic(startEpochDay)
-                                        })",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.EditCalendar,
+                                                contentDescription = "اختيار يوم البدء من التقويم",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = HijriDateFormatter.formatGregorianArabic(startEpochDay),
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "${HijriDateFormatter.formatHijriArabic(startEpochDay)} • اضغط لاختيار أي يوم",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { selectedStartEpochDay -= 1L },
+                                                modifier = Modifier.testTag("planner_start_date_prev_day")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Remove,
+                                                    contentDescription = "اليوم السابق",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { selectedStartEpochDay += 1L },
+                                                modifier = Modifier.testTag("planner_start_date_next_day")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Add,
+                                                    contentDescription = "اليوم التالي",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(0 to "اليوم", 1 to "غداً", 2 to "بعد يومين", 7 to "بعد أسبوع").forEach { (off, lbl) ->
+
+                                val presetOffsets = listOf(
+                                    0L to "اليوم",
+                                    1L to "غداً",
+                                    2L to "بعد يومين",
+                                    7L to "بعد أسبوع"
+                                )
+                                val isCustomDate = presetOffsets.none { (off, _) -> startEpochDay == today + off }
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(presetOffsets) { (off, lbl) ->
                                         FilterChip(
-                                            selected = startOffsetDays == off,
-                                            onClick = { startOffsetDays = off },
-                                            label = { Text(lbl) }
+                                            selected = startEpochDay == today + off,
+                                            onClick = { selectedStartEpochDay = today + off },
+                                            label = { Text(lbl) },
+                                            modifier = Modifier.testTag("planner_start_preset_$off")
+                                        )
+                                    }
+                                    item {
+                                        FilterChip(
+                                            selected = isCustomDate,
+                                            onClick = {
+                                                applyDatePickerDirectlyToActivePlan = false
+                                                showStartDatePicker = true
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CalendarMonth,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    if (isCustomDate) {
+                                                        HijriDateFormatter.formatShortGregorianArabic(startEpochDay)
+                                                    } else {
+                                                        "تاريخ مخصص"
+                                                    }
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("planner_start_custom_chip")
                                         )
                                     }
                                 }
@@ -335,6 +432,13 @@ fun PlannerScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    Text(
+                                        text = "من ${HijriDateFormatter.formatShortGregorianArabic(startEpochDay)} إلى ${
+                                            HijriDateFormatter.formatShortGregorianArabic(expectedEndEpochDay)
+                                        } (${HijriDateFormatter.formatHijriArabic(expectedEndEpochDay)})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
                                 }
                             }
 
@@ -357,7 +461,7 @@ fun PlannerScreen(
                                 if (dash.activePlan != null && dash.remainingDays > 0) {
                                     OutlinedButton(
                                         onClick = {
-                                            onRecalibrateActivePlan(selectedDays, selectedSplitMode)
+                                            onRecalibrateActivePlan(selectedDays, startEpochDay, selectedSplitMode)
                                             showNewPlanEditor = false
                                         },
                                         modifier = Modifier
@@ -368,6 +472,56 @@ fun PlannerScreen(
                                         Spacer(Modifier.width(4.dp))
                                         Text("إعادة جدولة المتبقي")
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (dash.activePlan != null) {
+                // Compact Active Plan Start-Day Bar with 1-Tap Calendar Picker
+                item {
+                    val activePlan = dash.activePlan
+                    val firstScheduled = dash.allWirds.firstOrNull()?.scheduledDate ?: activePlan.startDate
+                    val lastScheduled = dash.allWirds.lastOrNull()?.scheduledDate ?: activePlan.startDate
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "بداية الختمة: ${HijriDateFormatter.formatGregorianArabic(firstScheduled)}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${HijriDateFormatter.formatHijriArabic(firstScheduled)} • الختم: ${
+                                        HijriDateFormatter.formatShortGregorianArabic(lastScheduled)
+                                    }",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (dash.remainingDays > 0) {
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedStartEpochDay = firstScheduled
+                                        applyDatePickerDirectlyToActivePlan = true
+                                        showStartDatePicker = true
+                                    },
+                                    modifier = Modifier.testTag("planner_change_active_start_date_button")
+                                ) {
+                                    Icon(Icons.Filled.EditCalendar, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("تغيير يوم البدء")
                                 }
                             }
                         }
@@ -482,6 +636,52 @@ fun PlannerScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showStartDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = HijriDateFormatter.epochDayToUtcMillis(selectedStartEpochDay)
+        )
+        DatePickerDialog(
+            onDismissRequest = { showStartDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val pickedEpoch = HijriDateFormatter.utcMillisToEpochDay(millis)
+                            selectedStartEpochDay = pickedEpoch
+                            if (applyDatePickerDirectlyToActivePlan && dash.activePlan != null && dash.remainingDays > 0) {
+                                onRecalibrateActivePlan(
+                                    dash.remainingDays,
+                                    pickedEpoch,
+                                    SplitMode.fromDb(dash.activePlan.splitMode)
+                                )
+                            }
+                        }
+                        showStartDatePicker = false
+                    },
+                    modifier = Modifier.testTag("planner_date_picker_confirm")
+                ) {
+                    Text("تأكيد اليوم")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showStartDatePicker = false }) {
+                    Text("إلغاء")
+                }
+            }
+        ) {
+            DatePicker(
+                state = datePickerState,
+                title = {
+                    Text(
+                        text = "اختر يوم بدء الختمة",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                    )
+                }
+            )
         }
     }
 }

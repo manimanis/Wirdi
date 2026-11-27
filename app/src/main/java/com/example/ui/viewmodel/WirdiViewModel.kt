@@ -248,9 +248,13 @@ class WirdiViewModel(
         }
     }
 
-    fun recalibrateActivePlan(newRemainingDays: Int, splitMode: SplitMode) {
+    fun recalibrateActivePlan(
+        newRemainingDays: Int,
+        splitMode: SplitMode,
+        startDateEpochDay: Long = HijriDateFormatter.todayEpochDay()
+    ) {
         viewModelScope.launch {
-            repository.recalibrateActivePlanDuration(newRemainingDays, splitMode)
+            repository.recalibrateActivePlanDuration(newRemainingDays, splitMode, startDateEpochDay)
             showMessage("تم تحديث خطة الختمة وإعادة توزيع الصفحات المتبقية")
         }
     }

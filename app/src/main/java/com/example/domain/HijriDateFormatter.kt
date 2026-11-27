@@ -38,6 +38,10 @@ object HijriDateFormatter {
         return utc.timeInMillis / 86_400_000L
     }
 
+    fun epochDayToUtcMillis(epochDay: Long): Long = epochDay * 86_400_000L
+
+    fun utcMillisToEpochDay(utcMillis: Long): Long = Math.floorDiv(utcMillis, 86_400_000L)
+
     fun epochDayToCalendar(epochDay: Long): Calendar {
         val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
             timeInMillis = epochDay * 86_400_000L
