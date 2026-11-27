@@ -7,6 +7,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.ExpandLess
@@ -145,9 +150,16 @@ fun MushafScreen(
     val currentWird = uiState.dashboard.currentWird
 
     var showDisplaySheet by remember { mutableStateOf(false) }
+    var showTilawaBar by remember { mutableStateOf(tilawaState.isPlaying) }
     var showAudioExpanded by remember { mutableStateOf(false) }
     var selectedAyahForSheet by remember { mutableStateOf<AyahEntity?>(null) }
     var showBookmarkDialogForPage by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
+
+    LaunchedEffect(tilawaState.isPlaying) {
+        if (tilawaState.isPlaying) {
+            showTilawaBar = true
+        }
+    }
 
     val pagerState = rememberPagerState(
         initialPage = (uiState.currentMushafPage - 1).coerceIn(0, QuranCatalogData.TOTAL_PAGES - 1),
@@ -312,14 +324,32 @@ fun MushafScreen(
                             )
                         }
                         IconButton(
-                            onClick = { viewModel.setVerticalScrollMode(!prefs.isVerticalScrollMode) },
-                            modifier = Modifier.testTag("mushaf_scroll_mode_toggle")
+                            onClick = { showTilawaBar = !showTilawaBar },
+                            modifier = Modifier.testTag("mushaf_tilawa_bar_toggle")
                         ) {
-                            Icon(
-                                imageVector = if (prefs.isVerticalScrollMode) Icons.Filled.ViewCarousel else Icons.Filled.ViewStream,
-                                contentDescription = "تبديل وضع التصفح",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (showTilawaBar || tilawaState.isPlaying) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Headphones,
+                                    contentDescription = if (showTilawaBar) "إخفاء شريط التلاوة" else "إظهار شريط التلاوة",
+                                    tint = if (showTilawaBar || tilawaState.isPlaying) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
                         }
                         IconButton(
                             onClick = { showDisplaySheet = true },
@@ -405,30 +435,40 @@ fun MushafScreen(
             }
         }
 
-        // Retractable Bottom Tilawa Audio Bar
-        TilawaBottomBar(
-            tilawaState = tilawaState,
-            currentPageSurahId = activeMeta.primarySurah.id,
-            isExpanded = showAudioExpanded,
-            onToggleExpand = { showAudioExpanded = !showAudioExpanded },
-            onPlayPause = {
-                if (!tilawaState.hasLocalAudioPack) {
-                    showAudioExpanded = true
-                } else {
-                    viewModel.tilawaController.togglePlayPause(activeMeta.primarySurah.id)
-                }
-            },
-            onPrevAyah = { viewModel.tilawaController.previousAyahOrSurah() },
-            onNextAyah = { viewModel.tilawaController.nextAyahOrSurah() },
-            onSeekBy = { viewModel.tilawaController.seekBy(it) },
-            onSeekTo = { viewModel.tilawaController.seekTo(it) },
-            onPlayTodaysWird = { viewModel.playTodaysWirdAudio() },
-            onSpeedSelected = { viewModel.setAudioSpeed(it) },
-            onRepeatSelected = { viewModel.setAudioRepeat(it) },
-            onSleepTimerSelected = { viewModel.setAudioSleepTimer(it) },
-            onPickLocalAudioFolder = onPickLocalAudioFolder,
-            onPickSingleAudioFile = { onPickSingleAudioFile(activeMeta.primarySurah.id) }
-        )
+        // Retractable & Hideable Bottom Tilawa Audio Bar (hidden by default to maximize Quran reading area)
+        AnimatedVisibility(
+            visible = showTilawaBar,
+            enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { it }) + fadeOut()
+        ) {
+            TilawaBottomBar(
+                tilawaState = tilawaState,
+                currentPageSurahId = activeMeta.primarySurah.id,
+                isExpanded = showAudioExpanded,
+                onToggleExpand = { showAudioExpanded = !showAudioExpanded },
+                onHideBar = {
+                    showAudioExpanded = false
+                    showTilawaBar = false
+                },
+                onPlayPause = {
+                    if (!tilawaState.hasLocalAudioPack) {
+                        showAudioExpanded = true
+                    } else {
+                        viewModel.tilawaController.togglePlayPause(activeMeta.primarySurah.id)
+                    }
+                },
+                onPrevAyah = { viewModel.tilawaController.previousAyahOrSurah() },
+                onNextAyah = { viewModel.tilawaController.nextAyahOrSurah() },
+                onSeekBy = { viewModel.tilawaController.seekBy(it) },
+                onSeekTo = { viewModel.tilawaController.seekTo(it) },
+                onPlayTodaysWird = { viewModel.playTodaysWirdAudio() },
+                onSpeedSelected = { viewModel.setAudioSpeed(it) },
+                onRepeatSelected = { viewModel.setAudioRepeat(it) },
+                onSleepTimerSelected = { viewModel.setAudioSleepTimer(it) },
+                onPickLocalAudioFolder = onPickLocalAudioFolder,
+                onPickSingleAudioFile = { onPickSingleAudioFile(activeMeta.primarySurah.id) }
+            )
+        }
         }
 
         // Optical Warm Dimming Veil for Eye-Strain Protection in Pitch Darkness (passes all touches through)
@@ -505,6 +545,7 @@ fun MushafScreen(
                     onClick = {
                         viewModel.playFromSurahAyah(ayah.surahId, ayah.ayahNumber)
                         selectedAyahForSheet = null
+                        showTilawaBar = true
                         if (!tilawaState.hasLocalAudioPack) showAudioExpanded = true
                     },
                     modifier = Modifier.fillMaxWidth()
@@ -868,6 +909,18 @@ fun MushafScreen(
                     Switch(
                         checked = prefs.isVerticalScrollMode,
                         onCheckedChange = { viewModel.setVerticalScrollMode(it) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("إخفاء شريط التنقل السفلي", style = MaterialTheme.typography.bodyMedium)
+                    Switch(
+                        checked = prefs.isBottomBarHidden,
+                        onCheckedChange = { viewModel.setBottomBarHidden(it) },
+                        modifier = Modifier.testTag("sheet_hide_bottom_bar_switch")
                     )
                 }
                 Spacer(Modifier.height(16.dp))
@@ -1324,6 +1377,7 @@ private fun TilawaBottomBar(
     currentPageSurahId: Int,
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
+    onHideBar: () -> Unit,
     onPlayPause: () -> Unit,
     onPrevAyah: () -> Unit,
     onNextAyah: () -> Unit,
@@ -1344,26 +1398,26 @@ private fun TilawaBottomBar(
             .fillMaxWidth()
             .testTag("tilawa_bottom_bar"),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp
+        tonalElevation = 4.dp,
+        shadowElevation = 4.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = extra.parchmentBorder.copy(alpha = 0.5f))
+            HorizontalDivider(color = extra.parchmentBorder.copy(alpha = 0.45f))
 
-            // Compact Always-Accessible Mini Bar
+            // Slim Compact Audio Mini Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onToggleExpand() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(36.dp)
                         .clickable { onPlayPause() }
                         .testTag("tilawa_play_pause_button")
                 ) {
@@ -1371,7 +1425,8 @@ private fun TilawaBottomBar(
                         Icon(
                             imageVector = if (tilawaState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (tilawaState.isPlaying) "إيقاف مؤقت" else "تشغيل التلاوة",
-                            tint = MaterialTheme.colorScheme.onPrimary
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -1383,7 +1438,7 @@ private fun TilawaBottomBar(
                         } else {
                             "التلاوة الصوتية بدون إنترنت"
                         },
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1398,7 +1453,7 @@ private fun TilawaBottomBar(
                                 }
                             }
                         } else {
-                            "اضغط لاستيراد حزمة تلاوة محلية (Opus / MP3)"
+                            "اضغط لاستيراد حزمة تلاوة محلية"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1408,10 +1463,10 @@ private fun TilawaBottomBar(
                 }
 
                 IconButton(onClick = onPrevAyah) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = "الآية السابقة")
+                    Icon(Icons.Filled.SkipNext, contentDescription = "الآية السابقة", modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = onNextAyah) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = "الآية التالية")
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = "الآية التالية", modifier = Modifier.size(20.dp))
                 }
                 IconButton(
                     onClick = onToggleExpand,
@@ -1419,7 +1474,19 @@ private fun TilawaBottomBar(
                 ) {
                     Icon(
                         imageVector = if (isExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                        contentDescription = if (isExpanded) "طي مشغل التلاوة" else "توسيع مشغل التلاوة"
+                        contentDescription = if (isExpanded) "طي مشغل التلاوة" else "توسيع مشغل التلاوة",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onHideBar,
+                    modifier = Modifier.testTag("tilawa_hide_bar_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "إخفاء شريط التلاوة",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

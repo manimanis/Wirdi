@@ -273,6 +273,26 @@ class WirdiViewModel(
         }
     }
 
+    fun markAllPreviousWirdsCompleted() {
+        viewModelScope.launch {
+            val (count, finishedKhatma) = repository.markPreviousWirdsCompleted()
+            if (count > 0) {
+                val prefs = repository.preferences.getCurrent()
+                _ephemeral.update {
+                    it.copy(
+                        currentMushafPage = prefs.lastReadPage,
+                        showKhatmaCompletionDua = finishedKhatma,
+                        snackbarMessage = if (finishedKhatma) {
+                            "مبارك! أتممت الختمة المباركة بحمد الله"
+                        } else {
+                            "تم تسجيل إتمام ${com.example.domain.ArabicNormalizer.toArabicDigits(count)} ورد سابق بنجاح"
+                        }
+                    )
+                }
+            }
+        }
+    }
+
     fun addBookmark(pageNumber: Int, ayahId: Int?, label: String, note: String) {
         viewModelScope.launch {
             repository.addBookmark(pageNumber, ayahId, label, note)
@@ -320,6 +340,10 @@ class WirdiViewModel(
 
     fun setMushafNightDimming(level: Float) {
         viewModelScope.launch { repository.preferences.setMushafNightDimming(level) }
+    }
+
+    fun setBottomBarHidden(hidden: Boolean) {
+        viewModelScope.launch { repository.preferences.setBottomBarHidden(hidden) }
     }
 
     fun setAyahDisplayMode(mode: AyahDisplayMode) {

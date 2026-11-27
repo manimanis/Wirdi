@@ -61,6 +61,7 @@ data class UserPreferences(
     val mushafNightMode: Boolean = false,
     val mushafNightPalette: MushafNightPalette = MushafNightPalette.SOFT_CHARCOAL,
     val mushafNightDimming: Float = 0.08f,
+    val isBottomBarHidden: Boolean = false,
     val ayahDisplayMode: AyahDisplayMode = AyahDisplayMode.PARAGRAPH,
     val quranFontStyle: QuranFontStyle = QuranFontStyle.AMIRI_QURAN,
     val mushafFontSizeSp: Float = 24f,
@@ -88,6 +89,7 @@ class UserPreferencesRepository(private val context: Context) {
         val MUSHAF_NIGHT_MODE = booleanPreferencesKey("mushaf_night_mode")
         val MUSHAF_NIGHT_PALETTE = stringPreferencesKey("mushaf_night_palette")
         val MUSHAF_NIGHT_DIMMING = floatPreferencesKey("mushaf_night_dimming")
+        val BOTTOM_BAR_HIDDEN = booleanPreferencesKey("bottom_bar_hidden")
         val AYAH_DISPLAY_MODE = stringPreferencesKey("ayah_display_mode")
         val QURAN_FONT_STYLE = stringPreferencesKey("quran_font_style")
         val MUSHAF_FONT_SIZE = floatPreferencesKey("mushaf_font_size")
@@ -114,6 +116,7 @@ class UserPreferencesRepository(private val context: Context) {
             mushafNightMode = prefs[Keys.MUSHAF_NIGHT_MODE] ?: false,
             mushafNightPalette = MushafNightPalette.fromKey(prefs[Keys.MUSHAF_NIGHT_PALETTE]),
             mushafNightDimming = (prefs[Keys.MUSHAF_NIGHT_DIMMING] ?: 0.08f).coerceIn(0f, 0.45f),
+            isBottomBarHidden = prefs[Keys.BOTTOM_BAR_HIDDEN] ?: false,
             ayahDisplayMode = AyahDisplayMode.fromKey(prefs[Keys.AYAH_DISPLAY_MODE]),
             quranFontStyle = QuranFontStyle.fromKey(prefs[Keys.QURAN_FONT_STYLE]),
             mushafFontSizeSp = (prefs[Keys.MUSHAF_FONT_SIZE] ?: 24f).coerceIn(18f, 36f),
@@ -151,6 +154,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setMushafNightDimming(level: Float) {
         context.dataStore.edit { it[Keys.MUSHAF_NIGHT_DIMMING] = level.coerceIn(0f, 0.45f) }
+    }
+
+    suspend fun setBottomBarHidden(hidden: Boolean) {
+        context.dataStore.edit { it[Keys.BOTTOM_BAR_HIDDEN] = hidden }
     }
 
     suspend fun setAyahDisplayMode(mode: AyahDisplayMode) {

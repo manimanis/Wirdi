@@ -25,9 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -83,6 +85,7 @@ fun DashboardScreen(
     onOpenSettings: () -> Unit,
     onCatchUpMissed: () -> Unit,
     onRedistributeMissed: () -> Unit,
+    onMarkAllPreviousDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extra = LocalWirdiColors.current
@@ -170,7 +173,7 @@ fun DashboardScreen(
                 }
             }
 
-            // Missed-Day Alert Banner (if any uncompleted Wirds are scheduled before today)
+            // Missed / Previous Uncompleted Wirds Card (Individual check-off + Mark All Done + Catch-up / Redistribute)
             item {
                 AnimatedVisibility(visible = dash.missedWirds.isNotEmpty()) {
                     Card(
@@ -191,25 +194,97 @@ fun DashboardScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.WarningAmber,
-                                    contentDescription = "أوراد فائتة",
+                                    contentDescription = "أوراد سابقة غير مؤكدة",
                                     tint = extra.alertAccent
                                 )
                                 Text(
-                                    text = "لديك ${ArabicNormalizer.toArabicDigits(dash.missedWirds.size)} ورد فائت — كيف تود المتابعة؟",
+                                    text = "لديك ${ArabicNormalizer.toArabicDigits(dash.missedWirds.size)} ورد سابق غير مؤكد",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             Text(
-                                text = "يمكنك قضاء الأوراد الفائتة بنفس تقسيمها أو إعادة توزيع الصفحات المتبقية على الأيام الباقية.",
+                                text = "إذا كنت قد أتممت قراءتها يمكنك تحديدها كمكتملة مباشرة، أو اختيار قضائها أو إعادة توزيع الصفحات المتبقية.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+
+                            // Individual quick check-off rows for previous Wirds (up to 3 shown inline)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                dash.missedWirds.take(3).forEach { missedWird ->
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenMushafPage(missedWird.startPage) }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "اليوم ${ArabicNormalizer.toArabicDigits(missedWird.dayIndex)} • ${
+                                                        HijriDateFormatter.formatShortGregorianArabic(missedWird.scheduledDate)
+                                                    }",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "ص ${ArabicNormalizer.toArabicDigits(missedWird.startPage)}–${
+                                                        ArabicNormalizer.toArabicDigits(missedWird.endPage)
+                                                    } • ${QuranCatalogData.formatWirdSurahRange(missedWird.startPage, missedWird.endPage)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { onToggleWirdDone(missedWird, true) },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("dashboard_mark_previous_${missedWird.dayIndex}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.CheckCircle,
+                                                    contentDescription = "تحديد ورد اليوم ${missedWird.dayIndex} كمكتمل",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("تم", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (dash.missedWirds.size > 3) {
+                                    Text(
+                                        text = "و ${ArabicNormalizer.toArabicDigits(dash.missedWirds.size - 3)} أوراد أخرى في جدول الخطة...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = onMarkAllPreviousDone,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("missed_mark_all_done_button")
+                            ) {
+                                Icon(Icons.Filled.DoneAll, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("تحديد جميع الأوراد السابقة كمكتملة")
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Button(
+                                OutlinedButton(
                                     onClick = onCatchUpMissed,
                                     modifier = Modifier
                                         .weight(1f)

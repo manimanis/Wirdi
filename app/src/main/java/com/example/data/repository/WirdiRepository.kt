@@ -138,11 +138,12 @@ class WirdiRepository(
 
         if (completed) {
             val today = HijriDateFormatter.todayEpochDay()
+            val logDate = if (wird.scheduledDate <= today) wird.scheduledDate else today
             val pagesCount = (wird.endPage - wird.startPage + 1).coerceAtLeast(1)
-            val existingLog = readingLogDao.getLogForDate(today)
+            val existingLog = readingLogDao.getLogForDate(logDate)
             readingLogDao.upsertLog(
                 ReadingLogEntity(
-                    date = today,
+                    date = logDate,
                     pagesRead = (existingLog?.pagesRead ?: 0) + pagesCount,
                     audioSecondsListened = existingLog?.audioSecondsListened ?: 0
                 )
@@ -157,6 +158,45 @@ class WirdiRepository(
             return@withContext true
         }
         false
+    }
+
+    /**
+     * Marks all uncompleted previous Wirds (scheduled before today) as completed in one action.
+     * Returns pair of (markedCount, completedEntireKhatma).
+     */
+    suspend fun markPreviousWirdsCompleted(): Pair<Int, Boolean> = withContext(Dispatchers.IO) {
+        val plan = khatmaDao.getActivePlan() ?: return@withContext (0 to false)
+        val today = HijriDateFormatter.todayEpochDay()
+        val allWirds = khatmaDao.getWirdsForPlan(plan.id)
+        val previousPending = allWirds.filter { !it.isCompleted && it.scheduledDate < today }
+        if (previousPending.isEmpty()) return@withContext (0 to false)
+
+        val nowMs = System.currentTimeMillis()
+        previousPending.forEach { wird ->
+            khatmaDao.updateWird(wird.copy(isCompleted = true, completedAt = nowMs))
+            val pagesCount = (wird.endPage - wird.startPage + 1).coerceAtLeast(1)
+            val existingLog = readingLogDao.getLogForDate(wird.scheduledDate)
+            readingLogDao.upsertLog(
+                ReadingLogEntity(
+                    date = wird.scheduledDate,
+                    pagesRead = (existingLog?.pagesRead ?: 0) + pagesCount,
+                    audioSecondsListened = existingLog?.audioSecondsListened ?: 0
+                )
+            )
+        }
+
+        val refreshed = khatmaDao.getWirdsForPlan(plan.id)
+        val nextWird = refreshed.firstOrNull { it.scheduledDate == today }
+            ?: refreshed.firstOrNull { !it.isCompleted }
+        if (nextWird != null) {
+            preferences.setLastReadPage(nextWird.startPage)
+        }
+
+        val allDone = refreshed.isNotEmpty() && refreshed.all { it.isCompleted }
+        if (allDone) {
+            khatmaDao.updatePlan(plan.copy(status = "COMPLETED"))
+        }
+        previousPending.size to allDone
     }
 
     /** Dynamic duration recalculation mid-Khatma over remaining unread pages. */

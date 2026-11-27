@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
@@ -35,6 +36,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +79,7 @@ fun PlannerScreen(
     onRecalibrateActivePlan: (newRemainingDays: Int, startDateEpochDay: Long, mode: SplitMode) -> Unit,
     onOpenWirdInMushaf: (Int) -> Unit,
     onToggleWirdCompleted: (DailyWirdEntity, Boolean) -> Unit,
+    onMarkAllPreviousDone: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val extra = LocalWirdiColors.current
@@ -532,11 +535,32 @@ fun PlannerScreen(
             // Active Plan Daily Schedule List (Day 1 .. N)
             if (dash.allWirds.isNotEmpty()) {
                 item {
-                    Text(
-                        text = "جدول الأوراد اليومية (${ArabicNormalizer.toArabicDigits(dash.allWirds.size)} يوماً)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "جدول الأوراد اليومية (${ArabicNormalizer.toArabicDigits(dash.allWirds.size)} يوماً)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (dash.missedWirds.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = onMarkAllPreviousDone,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("planner_mark_previous_done_button")
+                            ) {
+                                Icon(Icons.Filled.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "إتمام السابقة (${ArabicNormalizer.toArabicDigits(dash.missedWirds.size)})",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
                 }
 
                 items(dash.allWirds, key = { it.id }) { wird ->
@@ -567,18 +591,21 @@ fun PlannerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = if (wird.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                contentDescription = if (wird.isCompleted) "مكتمل" else "غير مكتمل",
-                                tint = if (wird.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clickable { onToggleWirdCompleted(wird, !wird.isCompleted) }
-                            )
+                            IconButton(
+                                onClick = { onToggleWirdCompleted(wird, !wird.isCompleted) },
+                                modifier = Modifier.testTag("wird_toggle_done_${wird.dayIndex}")
+                            ) {
+                                Icon(
+                                    imageVector = if (wird.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                    contentDescription = if (wird.isCompleted) "إلغاء إتمام ورد اليوم ${wird.dayIndex}" else "تحديد ورد اليوم ${wird.dayIndex} كمكتمل",
+                                    tint = if (wird.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
@@ -592,7 +619,7 @@ fun PlannerScreen(
                                     val badgeText = when {
                                         wird.isCompleted -> "مكتمل"
                                         isToday -> "ورد اليوم"
-                                        isMissed -> "فائت"
+                                        isMissed -> "سابق • غير مؤكد"
                                         else -> HijriDateFormatter.formatShortGregorianArabic(wird.scheduledDate)
                                     }
                                     Surface(
@@ -631,6 +658,16 @@ fun PlannerScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+
+                            if (!wird.isCompleted && (isMissed || isToday)) {
+                                FilledTonalButton(
+                                    onClick = { onToggleWirdCompleted(wird, true) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.testTag("wird_quick_done_${wird.dayIndex}")
+                                ) {
+                                    Text("تم ✓", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
