@@ -1,0 +1,6 @@
+{
+  "name": "وِردي",
+  "description": "تطبيق أندرويد لإدارة الورد اليومي للقرآن الكريم والتلاوة الصوتية ١٠٠٪ بدون إنترنت مع خطة ختمة مرنة ومصحف بالرسم العثماني.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

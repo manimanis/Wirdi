@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">وِردي</string>
+    <string name="nav_dashboard">الورد</string>
+    <string name="nav_mushaf">المصحف</string>
+    <string name="nav_planner">الخطة</string>
+    <string name="nav_index">الفهرس</string>
+    <string name="nav_stats">الإنجاز</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="reminder_channel_name">تذكير الورد اليومي</string>
+    <string name="reminder_channel_desc">إشعارات محلية لتذكيرك بقراءة وردك اليومي من القرآن الكريم</string>
+    <string name="reminder_title">حان موعد وردك اليومي</string>
+    <string name="reminder_body">بارك الله في وقتك، افتح مصحفك وأتمم ورد اليوم بخشوع.</string>
+    <string name="reminder_secondary_title">تذكير لطيف بورد اليوم</string>
+    <string name="reminder_secondary_body">لم يتم تأكيد إتمام ورد اليوم بعد، ما زال أمامك متسع قبل نهاية اليوم.</string>
+    <string name="tilawa_channel_name">التلاوة الصوتية</string>
+    <string name="tilawa_channel_desc">التحكم في التلاوة الصوتية للقرآن الكريم في الخلفية</string>
+</resources>
