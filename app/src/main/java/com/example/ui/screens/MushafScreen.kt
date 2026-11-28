@@ -12,6 +12,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,6 +35,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +86,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,10 +99,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -155,8 +161,8 @@ fun MushafScreen(
     var selectedAyahForSheet by remember { mutableStateOf<AyahEntity?>(null) }
     var showBookmarkDialogForPage by remember { mutableStateOf<Pair<Int, Int?>?>(null) }
 
-    LaunchedEffect(tilawaState.isPlaying) {
-        if (tilawaState.isPlaying) {
+    LaunchedEffect(tilawaState.isPlaying, tilawaState.statusMessage) {
+        if (tilawaState.isPlaying || tilawaState.statusMessage != null) {
             showTilawaBar = true
         }
     }
@@ -173,7 +179,11 @@ fun MushafScreen(
     LaunchedEffect(uiState.currentMushafPage, prefs.isVerticalScrollMode) {
         val targetIndex = (uiState.currentMushafPage - 1).coerceIn(0, QuranCatalogData.TOTAL_PAGES - 1)
         if (!prefs.isVerticalScrollMode && pagerState.currentPage != targetIndex) {
-            pagerState.scrollToPage(targetIndex)
+            if (kotlin.math.abs(pagerState.currentPage - targetIndex) == 1 && tilawaState.isPlaying) {
+                pagerState.animateScrollToPage(targetIndex)
+            } else {
+                pagerState.scrollToPage(targetIndex)
+            }
         } else if (prefs.isVerticalScrollMode && verticalListState.firstVisibleItemIndex != targetIndex) {
             verticalListState.scrollToItem(targetIndex)
         }
@@ -233,6 +243,7 @@ fun MushafScreen(
             tonalElevation = 2.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
+                // Row 1: Surah & Page Info + Prominent Light / Dark Mode Segmented Switcher
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -240,7 +251,11 @@ fun MushafScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
                         Text(
                             text = "سورة ${activeMeta.primarySurah.nameAr} • صفحة ${
                                 ArabicNormalizer.toArabicDigits(activeMeta.pageNumber)
@@ -262,107 +277,73 @@ fun MushafScreen(
                         )
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // Dedicated 1-Tap Night Reading Mode Toggle for Eye Comfort
-                        IconButton(
-                            onClick = { viewModel.toggleMushafNightMode() },
-                            modifier = Modifier.testTag("mushaf_night_mode_toggle")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isNightReadingActive) extra.goldContainer else Color.Transparent
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isNightReadingActive) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                    contentDescription = if (isNightReadingActive) {
-                                        "إيقاف وضع القراءة الليلية للمصحف"
-                                    } else {
-                                        "تفعيل وضع القراءة الليلية للمصحف"
-                                    },
-                                    tint = if (isNightReadingActive) extra.gold else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                val nextMode = if (prefs.ayahDisplayMode == AyahDisplayMode.PARAGRAPH) {
-                                    AyahDisplayMode.VERSE_PER_LINE
-                                } else {
-                                    AyahDisplayMode.PARAGRAPH
-                                }
-                                viewModel.setAyahDisplayMode(nextMode)
-                            },
-                            modifier = Modifier.testTag("mushaf_ayah_display_mode_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (prefs.ayahDisplayMode == AyahDisplayMode.PARAGRAPH) {
-                                    Icons.Filled.FormatListBulleted
-                                } else {
-                                    Icons.Filled.FormatAlignJustify
-                                },
-                                contentDescription = if (prefs.ayahDisplayMode == AyahDisplayMode.PARAGRAPH) {
-                                    "التبديل إلى وضع آية في كل سطر"
-                                } else {
-                                    "التبديل إلى وضع الفقرة المتصلة"
-                                },
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        IconButton(
-                            onClick = { showBookmarkDialogForPage = uiState.currentMushafPage to null },
-                            modifier = Modifier.testTag("mushaf_add_bookmark_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.BookmarkAdd,
-                                contentDescription = "إضافة علامة مرجعية",
-                                tint = extra.gold
-                            )
-                        }
-                        IconButton(
-                            onClick = { showTilawaBar = !showTilawaBar },
-                            modifier = Modifier.testTag("mushaf_tilawa_bar_toggle")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (showTilawaBar || tilawaState.isPlaying) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            Color.Transparent
-                                        }
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Headphones,
-                                    contentDescription = if (showTilawaBar) "إخفاء شريط التلاوة" else "إظهار شريط التلاوة",
-                                    tint = if (showTilawaBar || tilawaState.isPlaying) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { showDisplaySheet = true },
-                            modifier = Modifier.testTag("mushaf_display_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.FormatSize,
-                                contentDescription = "إعدادات العرض والخط",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    // Prominent Light / Dark Mode Segmented Pill Toggle for Low-Light Eye Comfort
+                    MushafLightDarkPillToggle(
+                        isDarkActive = isNightReadingActive,
+                        onSelectDark = { dark -> viewModel.setMushafNightMode(dark) },
+                        modifier = Modifier.testTag("mushaf_night_mode_toggle")
+                    )
                 }
+
+                // Row 2: Slim Quick Reading Tools Strip (Display Mode, Bookmark, Tilawa, Font & Display Settings)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
+                        .padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MushafQuickToolChip(
+                        icon = if (prefs.ayahDisplayMode == AyahDisplayMode.PARAGRAPH) {
+                            Icons.Filled.FormatListBulleted
+                        } else {
+                            Icons.Filled.FormatAlignJustify
+                        },
+                        label = if (prefs.ayahDisplayMode == AyahDisplayMode.PARAGRAPH) "آية بسطر" else "فقرة",
+                        isActive = prefs.ayahDisplayMode == AyahDisplayMode.VERSE_PER_LINE,
+                        onClick = {
+                            val nextMode = if (prefs.ayahDisplayMode == AyahDisplayMode.PARAGRAPH) {
+                                AyahDisplayMode.VERSE_PER_LINE
+                            } else {
+                                AyahDisplayMode.PARAGRAPH
+                            }
+                            viewModel.setAyahDisplayMode(nextMode)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("mushaf_ayah_display_mode_toggle")
+                    )
+                    MushafQuickToolChip(
+                        icon = Icons.Filled.BookmarkAdd,
+                        label = "علامة",
+                        isActive = false,
+                        iconTint = extra.gold,
+                        onClick = { showBookmarkDialogForPage = uiState.currentMushafPage to null },
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("mushaf_add_bookmark_button")
+                    )
+                    MushafQuickToolChip(
+                        icon = Icons.Filled.Headphones,
+                        label = if (tilawaState.isPlaying) "تلاوة ●" else "تلاوة",
+                        isActive = showTilawaBar || tilawaState.isPlaying,
+                        onClick = { showTilawaBar = !showTilawaBar },
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .testTag("mushaf_tilawa_bar_toggle")
+                    )
+                    MushafQuickToolChip(
+                        icon = Icons.Filled.FormatSize,
+                        label = "الخط",
+                        isActive = false,
+                        onClick = { showDisplaySheet = true },
+                        modifier = Modifier
+                            .weight(0.85f)
+                            .testTag("mushaf_display_settings_button")
+                    )
+                }
+
                 if (currentWird != null) {
                     MushafWirdProgressBar(
                         currentPage = uiState.currentMushafPage,
@@ -382,6 +363,7 @@ fun MushafScreen(
                 .fillMaxWidth(),
             contentAlignment = Alignment.TopCenter
         ) {
+            val highlightActiveVerse = tilawaState.isPlaying || tilawaState.hasActivePlayback
             if (!prefs.isVerticalScrollMode) {
                 HorizontalPager(
                     state = pagerState,
@@ -398,8 +380,8 @@ fun MushafScreen(
                         fontSizeSp = prefs.mushafFontSizeSp,
                         quranFontFamily = activeQuranFont,
                         ayahDisplayMode = prefs.ayahDisplayMode,
-                        activeTilawaSurahId = if (tilawaState.isPlaying) tilawaState.currentSurahId else null,
-                        activeTilawaAyahNum = if (tilawaState.isPlaying) tilawaState.currentAyahNumber else null,
+                        activeTilawaSurahId = if (highlightActiveVerse) tilawaState.currentSurahId else null,
+                        activeTilawaAyahNum = if (highlightActiveVerse) tilawaState.currentAyahNumber else null,
                         isVerticallyScrollable = true,
                         onAyahClick = { selectedAyahForSheet = it },
                         onCompleteWird = { wird -> viewModel.toggleWirdCompletion(wird, true) }
@@ -424,8 +406,8 @@ fun MushafScreen(
                             fontSizeSp = prefs.mushafFontSizeSp,
                             quranFontFamily = activeQuranFont,
                             ayahDisplayMode = prefs.ayahDisplayMode,
-                            activeTilawaSurahId = if (tilawaState.isPlaying) tilawaState.currentSurahId else null,
-                            activeTilawaAyahNum = if (tilawaState.isPlaying) tilawaState.currentAyahNumber else null,
+                            activeTilawaSurahId = if (highlightActiveVerse) tilawaState.currentSurahId else null,
+                            activeTilawaAyahNum = if (highlightActiveVerse) tilawaState.currentAyahNumber else null,
                             isVerticallyScrollable = false,
                             onAyahClick = { selectedAyahForSheet = it },
                             onCompleteWird = { wird -> viewModel.toggleWirdCompletion(wird, true) }
@@ -454,7 +436,7 @@ fun MushafScreen(
                     if (!tilawaState.hasLocalAudioPack) {
                         showAudioExpanded = true
                     } else {
-                        viewModel.tilawaController.togglePlayPause(activeMeta.primarySurah.id)
+                        viewModel.togglePlayPauseForCurrentPage()
                     }
                 },
                 onPrevAyah = { viewModel.tilawaController.previousAyahOrSurah() },
@@ -466,7 +448,8 @@ fun MushafScreen(
                 onRepeatSelected = { viewModel.setAudioRepeat(it) },
                 onSleepTimerSelected = { viewModel.setAudioSleepTimer(it) },
                 onPickLocalAudioFolder = onPickLocalAudioFolder,
-                onPickSingleAudioFile = { onPickSingleAudioFile(activeMeta.primarySurah.id) }
+                onPickSingleAudioFile = { onPickSingleAudioFile(activeMeta.primarySurah.id) },
+                onResetToDefaultReciter = { viewModel.resetToDefaultReciter() }
             )
         }
         }
@@ -633,7 +616,7 @@ fun MushafScreen(
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                // Dedicated Mushaf Night Reading Mode Card (Eye-Strain Protection)
+                // Dedicated Light / Dark Mode Switcher Card for Mushaf Eye-Strain Protection
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
@@ -651,39 +634,121 @@ fun MushafScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "وضع إضاءة المصحف (فاتح / داكن)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "بدّل بسهولة بين الوضع الفاتح النهاري والوضع الداكن المريح للعين في الإضاءة المنخفضة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DarkMode,
-                                    contentDescription = null,
-                                    tint = if (isNightReadingActive) extra.gold else MaterialTheme.colorScheme.primary
+                            // Light Mode Option
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.setMushafNightMode(false) }
+                                    .testTag("sheet_mushaf_light_mode_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (!isNightReadingActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                                },
+                                border = BorderStroke(
+                                    width = if (!isNightReadingActive) 1.5.dp else 1.dp,
+                                    color = if (!isNightReadingActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                                 )
-                                Column {
-                                    Text(
-                                        text = "وضع القراءة الليلية للمصحف",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSurface
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.LightMode,
+                                        contentDescription = "الوضع الفاتح",
+                                        tint = if (!isNightReadingActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
                                     )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "حبر دافئ وخلفية داكنة لتقليل إجهاد العين في الظلام",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "الوضع الفاتح",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (!isNightReadingActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
-                            Switch(
-                                checked = isNightReadingActive,
-                                onCheckedChange = { viewModel.setMushafNightMode(it) },
-                                modifier = Modifier.testTag("sheet_mushaf_night_mode_switch")
-                            )
+
+                            // Dark Mode Option
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { viewModel.setMushafNightMode(true) }
+                                    .testTag("sheet_mushaf_dark_mode_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isNightReadingActive) {
+                                    extra.goldContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                                },
+                                border = BorderStroke(
+                                    width = if (isNightReadingActive) 1.5.dp else 1.dp,
+                                    color = if (isNightReadingActive) extra.gold else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DarkMode,
+                                        contentDescription = "الوضع الداكن",
+                                        tint = if (isNightReadingActive) extra.gold else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "الوضع الداكن",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isNightReadingActive) extra.gold else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = !isNightReadingActive) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    WirdiThemeMode.PAPER_DAY to "ورقي ناصع",
+                                    WirdiThemeMode.WARM_SEPIA to "ورقي دافئ"
+                                ).forEach { (lightTheme, label) ->
+                                    FilterChip(
+                                        selected = prefs.themeMode == lightTheme,
+                                        onClick = { viewModel.setThemeMode(lightTheme) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
 
                         AnimatedVisibility(visible = isNightReadingActive) {
@@ -1051,6 +1116,7 @@ private fun MushafWirdProgressBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MushafSinglePage(
     pageNumber: Int,
@@ -1083,6 +1149,17 @@ private fun MushafSinglePage(
             .padding(horizontal = 14.dp, vertical = 6.dp)
     }
 
+    val animatedCardPaper by animateColorAsState(
+        targetValue = extra.mushafPaper,
+        animationSpec = tween(durationMillis = 260),
+        label = "single_page_paper_anim"
+    )
+    val animatedCardBorder by animateColorAsState(
+        targetValue = extra.parchmentBorder.copy(alpha = 0.75f),
+        animationSpec = tween(durationMillis = 260),
+        label = "single_page_border_anim"
+    )
+
     Column(
         modifier = containerMod,
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1091,8 +1168,8 @@ private fun MushafSinglePage(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = extra.mushafPaper,
-            border = BorderStroke(1.2.dp, extra.parchmentBorder.copy(alpha = 0.75f))
+            color = animatedCardPaper,
+            border = BorderStroke(1.2.dp, animatedCardBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -1165,12 +1242,14 @@ private fun MushafSinglePage(
 
                         when (ayahDisplayMode) {
                             AyahDisplayMode.PARAGRAPH -> {
-                                // Continuous Madinah Mushaf paragraph with clickable verses & golden verse medallions
+                                // Continuous Madinah Mushaf paragraph with clickable verses, golden medallions & live recitation sync
                                 val inkColor = MaterialTheme.colorScheme.onSurface
                                 val goldColor = extra.gold
                                 val highlightColor = extra.ayahHighlight
+                                val bringIntoViewRequester = remember { BringIntoViewRequester() }
+                                var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
-                                val paragraphText = remember(
+                                val (paragraphText, ayahCharOffsets) = remember(
                                     surahAyahs,
                                     activeTilawaSurahId,
                                     activeTilawaAyahNum,
@@ -1179,8 +1258,10 @@ private fun MushafSinglePage(
                                     highlightColor,
                                     quranFontFamily
                                 ) {
-                                    buildAnnotatedString {
+                                    val offsets = HashMap<Int, Int>(surahAyahs.size)
+                                    val annotated = buildAnnotatedString {
                                         surahAyahs.forEach { ayah ->
+                                            offsets[ayah.ayahNumber] = length
                                             val isHighlighted =
                                                 activeTilawaSurahId == ayah.surahId &&
                                                     activeTilawaAyahNum == ayah.ayahNumber
@@ -1210,10 +1291,26 @@ private fun MushafSinglePage(
                                             }
                                         }
                                     }
+                                    annotated to offsets
+                                }
+
+                                // Gently scroll the currently recited verse into view on long pages
+                                LaunchedEffect(activeTilawaSurahId, activeTilawaAyahNum, textLayoutResult) {
+                                    if (activeTilawaSurahId == surahId && activeTilawaAyahNum != null) {
+                                        val layout = textLayoutResult ?: return@LaunchedEffect
+                                        val startOffset = ayahCharOffsets[activeTilawaAyahNum] ?: return@LaunchedEffect
+                                        if (startOffset in 0 until paragraphText.length) {
+                                            runCatching {
+                                                val box = layout.getBoundingBox(startOffset)
+                                                bringIntoViewRequester.bringIntoView(box)
+                                            }
+                                        }
+                                    }
                                 }
 
                                 Text(
                                     text = paragraphText,
+                                    onTextLayout = { textLayoutResult = it },
                                     style = MaterialTheme.typography.bodyLarge.copy(
                                         fontFamily = quranFontFamily,
                                         fontWeight = FontWeight.Normal,
@@ -1223,13 +1320,14 @@ private fun MushafSinglePage(
                                     textAlign = TextAlign.Justify,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .bringIntoViewRequester(bringIntoViewRequester)
                                         .padding(horizontal = 4.dp, vertical = 2.dp)
                                         .testTag("mushaf_paragraph_block_${pageNumber}_$surahId")
                                 )
                             }
 
                             AyahDisplayMode.VERSE_PER_LINE -> {
-                                // One Ayah per line with subtle hairline separators & clear verse medallions
+                                // One Ayah per line with subtle hairline separators, golden recitation frame & auto-scroll
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1240,13 +1338,26 @@ private fun MushafSinglePage(
                                         val isHighlighted =
                                             activeTilawaSurahId == ayah.surahId &&
                                                 activeTilawaAyahNum == ayah.ayahNumber
+                                        val verseBringIntoView = remember(ayah.id) { BringIntoViewRequester() }
+                                        LaunchedEffect(isHighlighted) {
+                                            if (isHighlighted) {
+                                                runCatching { verseBringIntoView.bringIntoView() }
+                                            }
+                                        }
                                         Surface(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .bringIntoViewRequester(verseBringIntoView)
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .clickable { onAyahClick(ayah) }
                                                 .testTag("ayah_${ayah.surahId}_${ayah.ayahNumber}"),
-                                            color = if (isHighlighted) extra.ayahHighlight else Color.Transparent
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (isHighlighted) extra.ayahHighlight else Color.Transparent,
+                                            border = if (isHighlighted) {
+                                                BorderStroke(1.dp, extra.gold.copy(alpha = 0.65f))
+                                            } else {
+                                                null
+                                            }
                                         ) {
                                             val verseAnnotated = remember(ayah, extra.gold, MaterialTheme.colorScheme.onSurface, quranFontFamily) {
                                                 buildAnnotatedString {
@@ -1388,10 +1499,12 @@ private fun TilawaBottomBar(
     onRepeatSelected: (RepeatModeOption) -> Unit,
     onSleepTimerSelected: (SleepTimerOption) -> Unit,
     onPickLocalAudioFolder: () -> Unit,
-    onPickSingleAudioFile: () -> Unit
+    onPickSingleAudioFile: () -> Unit,
+    onResetToDefaultReciter: () -> Unit
 ) {
     val extra = LocalWirdiColors.current
     val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f)
+    val pageSurahName = QuranCatalogData.getSurahById(currentPageSurahId).nameAr
 
     Surface(
         modifier = Modifier
@@ -1433,12 +1546,16 @@ private fun TilawaBottomBar(
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (tilawaState.hasLocalAudioPack) {
-                            "سورة ${tilawaState.currentSurahName} • ${tilawaState.reciterName}"
-                        } else {
-                            "التلاوة الصوتية بدون إنترنت"
+                        text = when {
+                            tilawaState.isPlaying || tilawaState.hasActivePlayback ->
+                                "سورة ${tilawaState.currentSurahName} • الآية ${
+                                    ArabicNormalizer.toArabicDigits(tilawaState.currentAyahNumber)
+                                }"
+                            tilawaState.hasLocalAudioPack ->
+                                "${tilawaState.reciterName} • سورة $pageSurahName"
+                            else -> "التلاوة الصوتية بدون إنترنت"
                         },
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1446,8 +1563,9 @@ private fun TilawaBottomBar(
                     Text(
                         text = tilawaState.statusMessage ?: if (tilawaState.hasLocalAudioPack) {
                             buildString {
-                                append("السرعة ${tilawaState.playbackSpeed}×")
-                                append(" • التكرار ${tilawaState.repeatOption.labelAr}")
+                                append(tilawaState.reciterName)
+                                append(" • ${tilawaState.playbackSpeed}×")
+                                append(" • ${tilawaState.repeatOption.labelAr}")
                                 tilawaState.sleepRemainingSeconds?.let { sec ->
                                     append(" • مؤقت ${ArabicNormalizer.toArabicDigits(sec / 60)} د")
                                 }
@@ -1614,14 +1732,172 @@ private fun TilawaBottomBar(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                "ملف لسورة ${QuranCatalogData.getSurahById(currentPageSurahId).nameAr}",
+                                "ملف لسورة $pageSurahName",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+
+                    if (!tilawaState.isUsingBundledDefault && tilawaState.bundledSurahCount > 0) {
+                        OutlinedButton(
+                            onClick = onResetToDefaultReciter,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("tilawa_reset_default_reciter_button")
+                        ) {
+                            Text("العودة للقارئ الافتراضي: الشيخ سعد الغامدي (بدون إنترنت)")
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MushafLightDarkPillToggle(
+    isDarkActive: Boolean,
+    onSelectDark: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val extra = LocalWirdiColors.current
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isDarkActive) extra.gold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            // Light Mode Half
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelectDark(false) }
+                    .testTag("mushaf_light_mode_chip"),
+                shape = RoundedCornerShape(18.dp),
+                color = if (!isDarkActive) MaterialTheme.colorScheme.primary else Color.Transparent
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LightMode,
+                        contentDescription = "الوضع الفاتح للمصحف",
+                        tint = if (!isDarkActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "فاتح",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (!isDarkActive) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (!isDarkActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Dark Mode Half
+            Surface(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onSelectDark(true) }
+                    .testTag("mushaf_dark_mode_chip"),
+                shape = RoundedCornerShape(18.dp),
+                color = if (isDarkActive) extra.goldContainer else Color.Transparent
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DarkMode,
+                        contentDescription = "الوضع الداكن للمصحف",
+                        tint = if (isDarkActive) extra.gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "داكن",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (isDarkActive) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (isDarkActive) extra.gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MushafQuickToolChip(
+    icon: ImageVector,
+    label: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconTint: Color? = null
+) {
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint ?: if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

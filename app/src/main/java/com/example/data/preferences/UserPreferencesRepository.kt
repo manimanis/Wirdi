@@ -78,7 +78,7 @@ data class UserPreferences(
     val secondaryReminderHour: Int = 21,
     val secondaryReminderMinute: Int = 0,
     val audioPackTreeUri: String? = null,
-    val audioPackReciterName: String = "لا توجد حزمة صوتية مضافة",
+    val audioPackReciterName: String = "الشيخ سعد الغامدي",
     val audioPlaybackSpeed: Float = 1.0f
 )
 
@@ -133,7 +133,7 @@ class UserPreferencesRepository(private val context: Context) {
             secondaryReminderHour = prefs[Keys.SECONDARY_REMINDER_HOUR] ?: 21,
             secondaryReminderMinute = prefs[Keys.SECONDARY_REMINDER_MINUTE] ?: 0,
             audioPackTreeUri = prefs[Keys.AUDIO_PACK_URI],
-            audioPackReciterName = prefs[Keys.AUDIO_PACK_RECITER] ?: "لا توجد حزمة صوتية مضافة",
+            audioPackReciterName = prefs[Keys.AUDIO_PACK_RECITER] ?: "الشيخ سعد الغامدي",
             audioPlaybackSpeed = prefs[Keys.AUDIO_SPEED] ?: 1.0f
         )
     }

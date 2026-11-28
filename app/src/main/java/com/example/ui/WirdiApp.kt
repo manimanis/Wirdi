@@ -105,6 +105,7 @@ enum class WirdiTab(
 @Composable
 fun WirdiApp(
     viewModel: WirdiViewModel,
+    openTodaysWirdSignal: Int = 0,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onDarkSystemBarsChanged: (Boolean) -> Unit = {}
 ) {
@@ -141,6 +142,16 @@ fun WirdiApp(
         uiState.snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             viewModel.clearSnackbar()
+        }
+    }
+
+    // Open Mushaf directly to today's Wird when user taps the daily reminder notification
+    LaunchedEffect(openTodaysWirdSignal, uiState.isInitialized) {
+        if (openTodaysWirdSignal > 0 && uiState.isInitialized) {
+            uiState.dashboard.currentWird?.let { wird ->
+                viewModel.setCurrentMushafPage(wird.startPage)
+            }
+            currentTab = WirdiTab.MUSHAF
         }
     }
 
@@ -271,7 +282,13 @@ fun WirdiApp(
                                     viewModel.setCurrentMushafPage(page)
                                     currentTab = WirdiTab.MUSHAF
                                 },
-                                onPlayTodaysWird = { viewModel.playTodaysWirdAudio() },
+                                onPlayTodaysWird = {
+                                    uiState.dashboard.currentWird?.let { wird ->
+                                        viewModel.setCurrentMushafPage(wird.startPage)
+                                    }
+                                    viewModel.playTodaysWirdAudio()
+                                    currentTab = WirdiTab.MUSHAF
+                                },
                                 onToggleWirdDone = { wird, done -> viewModel.toggleWirdCompletion(wird, done) },
                                 onQuickCreateKhatma = { days ->
                                     viewModel.createKhatmaPlan(
@@ -290,6 +307,14 @@ fun WirdiApp(
                                 onCatchUpMissed = { viewModel.handleMissedCatchUp() },
                                 onRedistributeMissed = { viewModel.handleMissedRedistribute() },
                                 onMarkAllPreviousDone = { viewModel.markAllPreviousWirdsCompleted() },
+                                onSetPrimaryReminder = { enabled, hour, minute ->
+                                    viewModel.setPrimaryReminder(enabled, hour, minute)
+                                },
+                                onSetSecondaryReminder = { enabled, hour, minute ->
+                                    viewModel.setSecondaryReminder(enabled, hour, minute)
+                                },
+                                onSendTestReminder = { viewModel.sendTestReminderNotification() },
+                                onShowMessage = { viewModel.showMessage(it) },
                                 modifier = Modifier.weight(1f)
                             )
 

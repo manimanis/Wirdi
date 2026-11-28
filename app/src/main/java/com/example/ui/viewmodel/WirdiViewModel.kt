@@ -24,6 +24,7 @@ import com.example.data.preferences.WirdiThemeMode
 import com.example.data.repository.WirdiRepository
 import com.example.domain.HijriDateFormatter
 import com.example.domain.SplitMode
+import com.example.reminders.WirdReminderReceiver
 import com.example.reminders.WirdReminderScheduler
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,8 +33,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -170,15 +173,17 @@ class WirdiViewModel(
                     currentMushafPage = prefs.lastReadPage
                 )
             }
-            // Auto-sync page when Tilawa changes page
-            tilawaController.state.collect { audio ->
-                if (audio.isPlaying && audio.currentPageNumber in 1..QuranCatalogData.TOTAL_PAGES) {
-                    // Only jump automatically if different from current
-                    if (audio.currentPageNumber != _ephemeral.value.currentMushafPage) {
-                        setCurrentMushafPage(audio.currentPageNumber)
+            // Auto-sync Mushaf page smoothly whenever active recitation moves to a new page
+            tilawaController.state
+                .map { it.isPlaying to it.currentPageNumber }
+                .distinctUntilChanged()
+                .collect { (isPlaying, audioPage) ->
+                    if (isPlaying && audioPage in 1..QuranCatalogData.TOTAL_PAGES) {
+                        if (audioPage != _ephemeral.value.currentMushafPage) {
+                            setCurrentMushafPage(audioPage)
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -383,7 +388,11 @@ class WirdiViewModel(
             repository.preferences.setPrimaryReminder(enabled, hour, minute)
             val updated = repository.preferences.getCurrent()
             WirdReminderScheduler.syncReminders(appContext, updated)
-            showMessage(if (enabled) "تم تفعيل التذكير اليومي" else "تم إيقاف التذكير اليومي")
+            val formatted = WirdReminderScheduler.formatArabicTime12h(updated.primaryReminderHour, updated.primaryReminderMinute)
+            showMessage(
+                if (enabled) "تم تفعيل التذكير اليومي الساعة $formatted"
+                else "تم إيقاف التذكير اليومي"
+            )
         }
     }
 
@@ -392,7 +401,28 @@ class WirdiViewModel(
             repository.preferences.setSecondaryReminder(enabled, hour, minute)
             val updated = repository.preferences.getCurrent()
             WirdReminderScheduler.syncReminders(appContext, updated)
-            showMessage(if (enabled) "تم تفعيل التذكير المسائي الاحتياطي" else "تم إيقاف التذكير المسائي")
+            val formatted = WirdReminderScheduler.formatArabicTime12h(updated.secondaryReminderHour, updated.secondaryReminderMinute)
+            showMessage(
+                if (enabled) "تم تفعيل التذكير المسائي الساعة $formatted"
+                else "تم إيقاف التذكير المسائي"
+            )
+        }
+    }
+
+    fun sendTestReminderNotification() {
+        viewModelScope.launch {
+            val todayWird = uiState.value.dashboard.currentWird
+                ?: WirdReminderReceiver.fetchTodaysWird(appContext)
+            val sent = WirdReminderReceiver.showWirdNotification(
+                context = appContext,
+                isSecondary = false,
+                todayWird = todayWird,
+                isTest = true
+            )
+            showMessage(
+                if (sent) "تم إرسال إشعار تجريبي للورد اليومي"
+                else "يرجى السماح بصلاحية الإشعارات أولاً"
+            )
         }
     }
 
@@ -445,18 +475,27 @@ class WirdiViewModel(
     }
 
     // --- Tilawa convenience ---
+    fun togglePlayPauseForCurrentPage() {
+        tilawaController.togglePlayPauseForPage(uiState.value.currentMushafPage)
+    }
+
     fun playTodaysWirdAudio() {
         val wird = uiState.value.dashboard.currentWird
         if (wird != null) {
             tilawaController.playTodaysWird(wird)
         } else {
-            val pageSurah = QuranCatalogData.getPrimarySurahForPage(uiState.value.currentMushafPage).id
-            tilawaController.playSurah(pageSurah)
+            tilawaController.playFromPage(uiState.value.currentMushafPage)
         }
     }
 
     fun playFromSurahAyah(surahId: Int, ayahNumber: Int) {
         tilawaController.playSurah(surahId, ayahNumber, isWirdMode = false)
+    }
+
+    fun resetToDefaultReciter() {
+        viewModelScope.launch {
+            tilawaController.resetToBundledDefault()
+        }
     }
 
     fun setAudioSpeed(speed: Float) = tilawaController.setPlaybackSpeed(speed)

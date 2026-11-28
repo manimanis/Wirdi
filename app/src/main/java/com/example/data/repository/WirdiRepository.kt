@@ -65,6 +65,15 @@ class WirdiRepository(
     fun getImmediateAyahsForPage(page: Int): List<AyahEntity> =
         quranAssetStore.getAyahsForPage(page)
 
+    fun getPageForAyah(surahId: Int, ayahNumber: Int): Int? =
+        quranAssetStore.getPageForAyah(surahId, ayahNumber)
+
+    fun getFirstAyahOnPage(page: Int): AyahEntity? =
+        quranAssetStore.getFirstAyahOnPage(page)
+
+    fun getLastAyahOnPage(page: Int): AyahEntity? =
+        quranAssetStore.getLastAyahOnPage(page)
+
     suspend fun getAyahsForPage(page: Int): List<AyahEntity> = withContext(Dispatchers.IO) {
         quranAssetStore.ensureLoaded()
         quranAssetStore.getAyahsForPage(page)

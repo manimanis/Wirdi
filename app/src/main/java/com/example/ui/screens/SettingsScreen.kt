@@ -28,15 +28,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +71,9 @@ import com.example.data.preferences.WirdiThemeMode
 import com.example.domain.ArabicNormalizer
 import com.example.domain.QuranIntegrityVerifier
 import com.example.domain.SplitMode
+import com.example.reminders.WirdReminderScheduler
+import com.example.ui.components.ReminderPresetChipsRow
+import com.example.ui.components.WirdiTimePickerDialog
 import com.example.ui.theme.LocalWirdiColors
 import com.example.ui.theme.toFontFamily
 import com.example.ui.viewmodel.WirdiUiState
@@ -96,6 +102,8 @@ fun SettingsScreen(
     val prefs = uiState.preferences
 
     var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showPrimaryTimePicker by remember { mutableStateOf(false) }
+    var showSecondaryTimePicker by remember { mutableStateOf(false) }
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -366,12 +374,29 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Offline Daily Local Reminders
+            // 3. Offline Daily Local Reminders (with exact custom TimePicker)
             item {
+                val primaryTimeAr = WirdReminderScheduler.formatArabicTime12h(
+                    prefs.primaryReminderHour,
+                    prefs.primaryReminderMinute
+                )
+                val secondaryTimeAr = WirdReminderScheduler.formatArabicTime12h(
+                    prefs.secondaryReminderHour,
+                    prefs.secondaryReminderMinute
+                )
+                val reminderPresets = remember {
+                    listOf(
+                        Triple("الفجر", 5, 30),
+                        Triple("الضحى", 8, 0),
+                        Triple("العصر", 16, 0),
+                        Triple("قبل النوم", 21, 30)
+                    )
+                }
+
                 SettingsSectionCard(title = "التنبيهات اليومية المحلية") {
                     SettingsSwitchRow(
                         title = "تذكير يومي بالورد",
-                        subtitle = "الساعة ${formatArabicTime(prefs.primaryReminderHour, prefs.primaryReminderMinute)} — يعمل بدون إنترنت ويستمر بعد إعادة التشغيل",
+                        subtitle = "الساعة $primaryTimeAr — يعمل بدون إنترنت ويستمر بعد إعادة التشغيل",
                         checked = prefs.primaryReminderEnabled,
                         onCheckedChange = { enabled ->
                             if (enabled) {
@@ -383,31 +408,100 @@ fun SettingsScreen(
                             }
                         }
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                    // Prominent custom exact-time selector row
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showPrimaryTimePicker = true }
+                            .testTag("settings_pick_primary_time_row"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                        border = BorderStroke(1.dp, extra.gold.copy(alpha = 0.6f))
                     ) {
-                        listOf(5 to 30, 8 to 0, 16 to 0, 20 to 30).forEach { (h, m) ->
-                            FilterChip(
-                                selected = prefs.primaryReminderHour == h && prefs.primaryReminderMinute == m,
-                                onClick = {
-                                    if (prefs.primaryReminderEnabled) {
-                                        runWithNotificationPermission { viewModel.setPrimaryReminder(true, h, m) }
-                                    } else {
-                                        viewModel.setPrimaryReminder(false, h, m)
-                                    }
-                                },
-                                label = { Text(formatArabicTime(h, m)) },
-                                modifier = Modifier.weight(1f)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccessTime,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column {
+                                    Text(
+                                        text = "وقت التذكير اليومي المخصص",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = primaryTimeAr,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = { showPrimaryTimePicker = true },
+                                modifier = Modifier.testTag("settings_primary_time_picker_button")
+                            ) {
+                                Text("اختيار الوقت")
+                            }
+                        }
+                    }
+
+                    if (prefs.primaryReminderEnabled) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Schedule,
+                                contentDescription = null,
+                                tint = extra.gold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "التذكير القادم: ${
+                                    WirdReminderScheduler.formatNextReminderSummaryAr(
+                                        prefs.primaryReminderHour,
+                                        prefs.primaryReminderMinute
+                                    )
+                                }",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
+
+                    Text(
+                        text = "أوقات مقترحة سريعة",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ReminderPresetChipsRow(
+                        selectedHour = prefs.primaryReminderHour,
+                        selectedMinute = prefs.primaryReminderMinute,
+                        presets = reminderPresets,
+                        onSelectPreset = { h, m ->
+                            runWithNotificationPermission {
+                                viewModel.setPrimaryReminder(true, h, m)
+                            }
+                        }
+                    )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
 
                     SettingsSwitchRow(
                         title = "تذكير مسائي احتياطي",
-                        subtitle = "يُرسل الساعة ${formatArabicTime(prefs.secondaryReminderHour, prefs.secondaryReminderMinute)} فقط إذا لم يُتمم ورد اليوم بعد",
+                        subtitle = "يُرسل الساعة $secondaryTimeAr فقط إذا لم يُتمم ورد اليوم بعد",
                         checked = prefs.secondaryReminderEnabled,
                         onCheckedChange = { enabled ->
                             if (enabled) {
@@ -419,6 +513,36 @@ fun SettingsScreen(
                             }
                         }
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { showSecondaryTimePicker = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_secondary_time_picker_button")
+                        ) {
+                            Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("وقت المسائي ($secondaryTimeAr)", maxLines = 1)
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                runWithNotificationPermission {
+                                    viewModel.sendTestReminderNotification()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .testTag("settings_test_reminder_button")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("تجربة الإشعار", maxLines = 1)
+                        }
+                    }
                 }
             }
 
@@ -426,11 +550,20 @@ fun SettingsScreen(
             item {
                 SettingsSectionCard(title = "التلاوة المحلية وسلامة النص القرآني") {
                     Text(
-                        text = "حزمة التلاوة الحالية: ${tilawaState.reciterName} (${
+                        text = "القارئ الحالي: ${tilawaState.reciterName} (${
                             ArabicNormalizer.toArabicDigits(tilawaState.availableSurahCount)
-                        } سورة)",
-                        style = MaterialTheme.typography.bodyMedium,
+                        } سورة متاحة بدون إنترنت)",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (tilawaState.isUsingBundledDefault) {
+                            "تلاوة الشيخ سعد الغامدي مدمجة افتراضياً مع توقيت متزامن للآيات (١١٤ سورة). يمكنك استيراد مجلد محلي لإضافة بقية السور أو اختيار قارئ آخر."
+                        } else {
+                            "تعمل الحزمة المحلية مع مزامنة الآيات وتلاوة الشيخ سعد الغامدي كاحتياط."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
                         onClick = onPickLocalAudioFolder,
@@ -441,6 +574,16 @@ fun SettingsScreen(
                         Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("استيراد مجلد تلاوة محلي (Opus / MP3)")
+                    }
+                    if (!tilawaState.isUsingBundledDefault && tilawaState.bundledSurahCount > 0) {
+                        OutlinedButton(
+                            onClick = { viewModel.resetToDefaultReciter() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_reset_default_reciter_button")
+                        ) {
+                            Text("استعادة القارئ الافتراضي (الشيخ سعد الغامدي)")
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
@@ -549,6 +692,36 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showPrimaryTimePicker) {
+        WirdiTimePickerDialog(
+            title = "اختيار وقت التذكير اليومي",
+            initialHour = prefs.primaryReminderHour,
+            initialMinute = prefs.primaryReminderMinute,
+            onDismiss = { showPrimaryTimePicker = false },
+            onConfirm = { pickedHour, pickedMinute ->
+                showPrimaryTimePicker = false
+                runWithNotificationPermission {
+                    viewModel.setPrimaryReminder(true, pickedHour, pickedMinute)
+                }
+            }
+        )
+    }
+
+    if (showSecondaryTimePicker) {
+        WirdiTimePickerDialog(
+            title = "اختيار وقت التذكير المسائي",
+            initialHour = prefs.secondaryReminderHour,
+            initialMinute = prefs.secondaryReminderMinute,
+            onDismiss = { showSecondaryTimePicker = false },
+            onConfirm = { pickedHour, pickedMinute ->
+                showSecondaryTimePicker = false
+                runWithNotificationPermission {
+                    viewModel.setSecondaryReminder(true, pickedHour, pickedMinute)
+                }
+            }
+        )
     }
 }
 

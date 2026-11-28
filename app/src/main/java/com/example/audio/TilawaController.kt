@@ -15,6 +15,7 @@ import com.example.data.local.AudioTimingEntity
 import com.example.data.local.DailyWirdEntity
 import com.example.data.local.QuranCatalogData
 import com.example.data.repository.WirdiRepository
+import com.example.domain.ArabicNormalizer
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,9 +50,12 @@ enum class SleepTimerOption(val minutes: Int, val labelAr: String) {
 
 data class TilawaUiState(
     val hasLocalAudioPack: Boolean = false,
-    val reciterName: String = "لا توجد حزمة صوتية مضافة",
+    val isUsingBundledDefault: Boolean = true,
+    val reciterName: String = BundledRecitationCatalog.DEFAULT_RECITER_NAME,
     val availableSurahCount: Int = 0,
+    val bundledSurahCount: Int = 0,
     val isPlaying: Boolean = false,
+    val hasActivePlayback: Boolean = false,
     val isWirdBoundedMode: Boolean = false,
     val currentSurahId: Int = 1,
     val currentSurahName: String = "الفاتحة",
@@ -69,8 +73,9 @@ data class TilawaUiState(
 )
 
 /**
- * Coordinates Media3 MediaController with local offline SAF audio packs (Opus/MP3/M4A/OGG),
- * verse-level SQLite timing synchronization, Wird-bounded auto-stop, repeat loops, and sleep timer.
+ * Coordinates Media3 MediaController with the bundled offline Saad Al-Ghamdi recitation
+ * (and optional user-imported SAF audio folders), exact verse-by-verse millisecond timing sync,
+ * automatic Mushaf page turning, Wird-bounded auto-stop, repeat loops, and sleep timer.
  */
 class TilawaController(
     private val context: Context,
@@ -84,30 +89,68 @@ class TilawaController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
 
+    private val bundledAudioUris = mutableMapOf<Int, Uri>()
     private val surahAudioUris = mutableMapOf<Int, Uri>()
+
+    @Volatile
+    private var bundledTimingsBySurah: Map<Int, List<AudioTimingEntity>> = emptyMap()
+
     private var currentSurahTimings: List<AudioTimingEntity> = emptyList()
     private var currentRepeatCompletedCount = 0
     private var currentActiveTimingIndex = -1
     private var boundEndSurahId: Int? = null
+    private var boundEndAyahNumber: Int? = null
 
+    private var pendingPlayAction: (() -> Unit)? = null
     private var positionPollJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var listeningSecondsAccumulator = 0
 
     init {
+        loadBundledDefaultCatalogSync()
         connectMediaController()
         scope.launch {
+            // Load full 114-surah Saad Al-Ghamdi timing table in background (~10ms)
+            val timings = withContext(Dispatchers.IO) {
+                BundledRecitationCatalog.loadAllBundledTimings(context)
+            }
+            bundledTimingsBySurah = timings
+
             val prefs = repository.preferences.getCurrent()
             _state.update {
-                it.copy(
-                    playbackSpeed = prefs.audioPlaybackSpeed,
-                    reciterName = prefs.audioPackReciterName
-                )
+                it.copy(playbackSpeed = prefs.audioPlaybackSpeed)
             }
-            prefs.audioPackTreeUri?.let { uriStr ->
-                scanLocalAudioPack(Uri.parse(uriStr), persistPreference = false)
+            mediaController?.setPlaybackParameters(PlaybackParameters(prefs.audioPlaybackSpeed, 1.0f))
+
+            if (!prefs.audioPackTreeUri.isNullOrBlank()) {
+                scanLocalAudioPack(Uri.parse(prefs.audioPackTreeUri), persistPreference = false)
             }
         }
+    }
+
+    private fun loadBundledDefaultCatalogSync() {
+        val discovered = BundledRecitationCatalog.discoverBundledSurahUris(context)
+        bundledAudioUris.clear()
+        bundledAudioUris.putAll(discovered)
+        surahAudioUris.clear()
+        surahAudioUris.putAll(discovered)
+
+        _state.update {
+            it.copy(
+                hasLocalAudioPack = discovered.isNotEmpty(),
+                isUsingBundledDefault = true,
+                reciterName = BundledRecitationCatalog.DEFAULT_RECITER_NAME,
+                availableSurahCount = discovered.size,
+                bundledSurahCount = discovered.size
+            )
+        }
+    }
+
+    private fun ensureBundledTimingsLoadedSync(): Map<Int, List<AudioTimingEntity>> {
+        if (bundledTimingsBySurah.isEmpty()) {
+            bundledTimingsBySurah = BundledRecitationCatalog.loadAllBundledTimings(context)
+        }
+        return bundledTimingsBySurah
     }
 
     private fun connectMediaController() {
@@ -122,6 +165,10 @@ class TilawaController(
                     controller.addListener(playerListener)
                     controller.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, 1.0f))
                     startPositionPoller()
+                    pendingPlayAction?.let { action ->
+                        pendingPlayAction = null
+                        action()
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context)
@@ -130,7 +177,12 @@ class TilawaController(
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            _state.update { it.copy(isPlaying = isPlaying) }
+            _state.update {
+                it.copy(
+                    isPlaying = isPlaying,
+                    hasActivePlayback = it.hasActivePlayback || isPlaying
+                )
+            }
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -145,7 +197,7 @@ class TilawaController(
                 return
             }
             if (nextSurahId != null) {
-                loadTimingsForSurah(nextSurahId)
+                onTransitionToSurah(nextSurahId)
             }
         }
 
@@ -210,31 +262,42 @@ class TilawaController(
                 parseAndStoreTimings(folderName, timingsFile!!)
             }
 
-            surahAudioUris.clear()
-            surahAudioUris.putAll(found)
-
-            if (persistPreference) {
-                repository.preferences.setAudioPack(treeUri.toString(), folderName)
-            }
-
-            _state.update {
-                it.copy(
-                    hasLocalAudioPack = found.isNotEmpty(),
-                    reciterName = if (found.isNotEmpty()) folderName else "المجلد لا يحتوي ملفات صوتية مرقمة (001..114)",
-                    availableSurahCount = found.size,
-                    statusMessage = if (found.isNotEmpty()) {
-                        "تم تحميل حزمة «$folderName» (${found.size} سورة)"
-                    } else {
-                        "لم يتم العثور على ملفات صوتية مرقمة مثل 001.opus أو 001.mp3"
-                    }
-                )
-            }
-
             if (found.isNotEmpty()) {
-                "تم تحميل حزمة التلاوة «$folderName» (${found.size} سورة) بنجاح."
+                // Keep bundled Saad Al-Ghamdi surahs as fallback for any missing Surah
+                surahAudioUris.clear()
+                surahAudioUris.putAll(bundledAudioUris)
+                surahAudioUris.putAll(found)
+
+                if (persistPreference) {
+                    repository.preferences.setAudioPack(treeUri.toString(), folderName)
+                }
+
+                _state.update {
+                    it.copy(
+                        hasLocalAudioPack = true,
+                        isUsingBundledDefault = false,
+                        reciterName = folderName,
+                        availableSurahCount = surahAudioUris.size,
+                        statusMessage = "تم تحميل حزمة «$folderName» (${ArabicNormalizer.toArabicDigits(found.size)} سورة)"
+                    )
+                }
+                "تم تحميل حزمة التلاوة «$folderName» (${ArabicNormalizer.toArabicDigits(found.size)} سورة) بنجاح."
             } else {
                 "المجلد المحدد لا يحتوي على ملفات سور مرقمة (001.opus .. 114.opus)."
             }
+        }
+    }
+
+    /** Restores the built-in offline Saad Al-Ghamdi recitation as the active reciter. */
+    suspend fun resetToBundledDefault() {
+        mediaController?.pause()
+        repository.preferences.setAudioPack(null, BundledRecitationCatalog.DEFAULT_RECITER_NAME)
+        loadBundledDefaultCatalogSync()
+        _state.update {
+            it.copy(
+                hasActivePlayback = false,
+                statusMessage = "تمت العودة لتلاوة ${BundledRecitationCatalog.DEFAULT_RECITER_NAME} المدمجة"
+            )
         }
     }
 
@@ -281,41 +344,91 @@ class TilawaController(
         }
     }
 
+    fun hasAudioForSurah(surahId: Int): Boolean = surahAudioUris.containsKey(surahId)
+
+    /**
+     * Starts offline recitation directly from the first Ayah of the currently viewed Mushaf page,
+     * seeking immediately to its exact timestamp and synchronizing highlights & page turns.
+     */
+    fun playFromPage(pageNumber: Int) {
+        val clamped = pageNumber.coerceIn(1, QuranCatalogData.TOTAL_PAGES)
+        val ayahsOnPage = repository.getImmediateAyahsForPage(clamped)
+        val startAyah = ayahsOnPage.firstOrNull { surahAudioUris.containsKey(it.surahId) }
+            ?: ayahsOnPage.firstOrNull()
+
+        if (startAyah != null) {
+            playSurah(surahId = startAyah.surahId, startAyah = startAyah.ayahNumber, isWirdMode = false)
+        } else {
+            val fallbackSurah = QuranCatalogData.getPrimarySurahForPage(clamped).id
+            playSurah(surahId = fallbackSurah, startAyah = 1, isWirdMode = false)
+        }
+    }
+
     fun playTodaysWird(wird: DailyWirdEntity) {
-        val startSurah = QuranCatalogData.getPrimarySurahForPage(wird.startPage).id
-        val endSurah = QuranCatalogData.getPrimarySurahForPage(wird.endPage).id
+        val firstAyah = repository.getFirstAyahOnPage(wird.startPage)
+        val lastAyah = repository.getLastAyahOnPage(wird.endPage)
+        val startSurah = firstAyah?.surahId ?: QuranCatalogData.getPrimarySurahForPage(wird.startPage).id
+        val startAyahNum = firstAyah?.ayahNumber ?: 1
+        val endSurah = lastAyah?.surahId ?: QuranCatalogData.getPrimarySurahForPage(wird.endPage).id
+        val endAyahNum = lastAyah?.ayahNumber
+
         val range = (startSurah..endSurah).filter { surahAudioUris.containsKey(it) }
         if (range.isEmpty()) {
+            val surahName = QuranCatalogData.getSurahById(startSurah).nameAr
             _state.update {
                 it.copy(
-                    statusMessage = "يرجى استيراد حزمة التلاوة الصوتية من جهازك (ملفات Opus/MP3 محلية بدون إنترنت)"
+                    statusMessage = missingSurahMessage(surahName)
                 )
             }
             return
         }
-        boundEndSurahId = range.last()
-        queueAndPlay(surahIds = range, startAyah = 1, isWirdBounded = true)
+        boundEndSurahId = endSurah
+        boundEndAyahNumber = endAyahNum
+        val effectiveStartAyah = if (range.first() == startSurah) startAyahNum else 1
+        queueAndPlay(surahIds = range, startAyah = effectiveStartAyah, isWirdBounded = true)
     }
 
     fun playSurah(surahId: Int, startAyah: Int = 1, isWirdMode: Boolean = false) {
         if (!surahAudioUris.containsKey(surahId)) {
+            val surahName = QuranCatalogData.getSurahById(surahId).nameAr
             _state.update {
                 it.copy(
                     currentSurahId = surahId,
-                    currentSurahName = QuranCatalogData.getSurahById(surahId).nameAr,
+                    currentSurahName = surahName,
                     currentAyahNumber = startAyah,
-                    statusMessage = "ملف سورة ${QuranCatalogData.getSurahById(surahId).nameAr} غير موجود في الحزمة المحلية"
+                    statusMessage = missingSurahMessage(surahName)
                 )
             }
             return
         }
         val queue = (surahId..114).filter { surahAudioUris.containsKey(it) }
         boundEndSurahId = null
+        boundEndAyahNumber = null
         queueAndPlay(surahIds = queue, startAyah = startAyah, isWirdBounded = isWirdMode)
     }
 
+    private fun missingSurahMessage(surahName: String): String {
+        val countAr = ArabicNormalizer.toArabicDigits(bundledAudioUris.size)
+        return "سورة $surahName غير مدمجة في الحزمة المصغرة (تلاوة سعد الغامدي تشمل $countAr سورة: الفاتحة والبقرة وأبرز السور وجزء عمّ) — يمكنك استيراد مجلد محلي لبقية السور"
+    }
+
+    private suspend fun resolveTimingsForSurah(surahId: Int): List<AudioTimingEntity> {
+        val reciter = _state.value.reciterName
+        if (!_state.value.isUsingBundledDefault) {
+            val custom = repository.getAudioTimingsForSurah(reciter, surahId)
+            if (custom.isNotEmpty()) return custom
+        }
+        val bundled = ensureBundledTimingsLoadedSync()
+        return bundled[surahId].orEmpty()
+    }
+
     private fun queueAndPlay(surahIds: List<Int>, startAyah: Int, isWirdBounded: Boolean) {
-        val controller = mediaController ?: return
+        val controller = mediaController
+        if (controller == null) {
+            pendingPlayAction = { queueAndPlay(surahIds, startAyah, isWirdBounded) }
+            return
+        }
+
         val items = surahIds.mapNotNull { id ->
             val uri = surahAudioUris[id] ?: return@mapNotNull null
             val surah = QuranCatalogData.getSurahById(id)
@@ -335,49 +448,86 @@ class TilawaController(
 
         val firstSurahId = surahIds.first()
         val firstSurah = QuranCatalogData.getSurahById(firstSurahId)
-        _state.update {
-            it.copy(
-                isWirdBoundedMode = isWirdBounded,
-                currentSurahId = firstSurahId,
-                currentSurahName = firstSurah.nameAr,
-                currentAyahNumber = startAyah,
-                currentPageNumber = firstSurah.startPage,
-                statusMessage = null
-            )
-        }
-
-        controller.setMediaItems(items)
-        controller.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, 1.0f))
-        controller.prepare()
-        controller.play()
 
         scope.launch {
-            loadTimingsForSurah(firstSurahId)
-            val targetTiming = currentSurahTimings.firstOrNull { it.ayahNumber == startAyah }
-            if (targetTiming != null) {
-                controller.seekTo(targetTiming.startMs)
+            val timings = withContext(Dispatchers.IO) { resolveTimingsForSurah(firstSurahId) }
+            currentSurahTimings = timings
+            currentRepeatCompletedCount = 0
+
+            val targetTimingIdx = timings.indexOfFirst { it.ayahNumber == startAyah }
+            currentActiveTimingIndex = if (targetTimingIdx >= 0) targetTimingIdx else 0
+            // Play Bismillah naturally when starting from Ayah 1; seek directly to exact ms for mid-surah ayahs
+            val startPosMs = if (startAyah > 1 && targetTimingIdx >= 0) {
+                timings[targetTimingIdx].startMs
+            } else {
+                0L
             }
+            val exactPage = repository.getPageForAyah(firstSurahId, startAyah) ?: firstSurah.startPage
+
+            _state.update {
+                it.copy(
+                    isWirdBoundedMode = isWirdBounded,
+                    hasActivePlayback = true,
+                    currentSurahId = firstSurahId,
+                    currentSurahName = firstSurah.nameAr,
+                    currentAyahNumber = startAyah,
+                    currentPageNumber = exactPage,
+                    statusMessage = null
+                )
+            }
+
+            controller.setMediaItems(items, /* startIndex = */ 0, /* startPositionMs = */ startPosMs)
+            controller.setPlaybackParameters(PlaybackParameters(_state.value.playbackSpeed, 1.0f))
+            controller.prepare()
+            controller.play()
         }
     }
 
-    private fun loadTimingsForSurah(surahId: Int) {
+    private fun onTransitionToSurah(surahId: Int) {
         val surah = QuranCatalogData.getSurahById(surahId)
+        val firstPage = repository.getPageForAyah(surahId, 1) ?: surah.startPage
         _state.update {
             it.copy(
                 currentSurahId = surahId,
                 currentSurahName = surah.nameAr,
-                currentPageNumber = surah.startPage
+                currentAyahNumber = 1,
+                currentPageNumber = firstPage
             )
         }
         scope.launch {
-            currentSurahTimings = repository.getAudioTimingsForSurah(_state.value.reciterName, surahId)
-            currentActiveTimingIndex = -1
+            currentSurahTimings = withContext(Dispatchers.IO) { resolveTimingsForSurah(surahId) }
+            currentActiveTimingIndex = 0
             currentRepeatCompletedCount = 0
         }
     }
 
+    /**
+     * Toggles Play/Pause synchronized with the Mushaf page currently on screen:
+     * - If playing -> pauses.
+     * - If paused on the same page -> resumes cleanly.
+     * - If idle or user navigated to another page while paused -> starts reciting from currentPage!
+     */
+    fun togglePlayPauseForPage(currentPage: Int) {
+        val controller = mediaController
+        if (controller == null) {
+            pendingPlayAction = { togglePlayPauseForPage(currentPage) }
+            return
+        }
+        if (controller.isPlaying) {
+            controller.pause()
+        } else if (controller.mediaItemCount > 0 && _state.value.currentPageNumber == currentPage) {
+            controller.play()
+        } else {
+            playFromPage(currentPage)
+        }
+    }
+
     fun togglePlayPause(fallbackSurahId: Int? = null) {
-        val controller = mediaController ?: return
+        val controller = mediaController
+        if (controller == null) {
+            pendingPlayAction = { togglePlayPause(fallbackSurahId) }
+            return
+        }
         if (controller.isPlaying) {
             controller.pause()
         } else if (controller.mediaItemCount > 0) {
@@ -388,21 +538,32 @@ class TilawaController(
     }
 
     fun seekTo(positionMs: Long) {
-        mediaController?.seekTo(positionMs.coerceAtLeast(0L))
+        val target = positionMs.coerceAtLeast(0L)
+        mediaController?.seekTo(target)
+        syncStateToPosition(target)
     }
 
     fun seekBy(deltaMs: Long) {
         val controller = mediaController ?: return
         val target = (controller.currentPosition + deltaMs).coerceIn(0L, controller.duration.coerceAtLeast(0L))
         controller.seekTo(target)
+        syncStateToPosition(target)
     }
 
     fun nextAyahOrSurah() {
         val controller = mediaController ?: return
         if (currentSurahTimings.isNotEmpty() && currentActiveTimingIndex in 0 until currentSurahTimings.lastIndex) {
-            val next = currentSurahTimings[currentActiveTimingIndex + 1]
+            val nextIdx = currentActiveTimingIndex + 1
+            val next = currentSurahTimings[nextIdx]
+            currentActiveTimingIndex = nextIdx
             controller.seekTo(next.startMs)
-            _state.update { it.copy(currentAyahNumber = next.ayahNumber) }
+            val page = repository.getPageForAyah(next.surahId, next.ayahNumber) ?: _state.value.currentPageNumber
+            _state.update {
+                it.copy(
+                    currentAyahNumber = next.ayahNumber,
+                    currentPageNumber = page
+                )
+            }
         } else if (controller.hasNextMediaItem()) {
             controller.seekToNextMediaItem()
         }
@@ -411,9 +572,17 @@ class TilawaController(
     fun previousAyahOrSurah() {
         val controller = mediaController ?: return
         if (currentSurahTimings.isNotEmpty() && currentActiveTimingIndex > 0) {
-            val prev = currentSurahTimings[currentActiveTimingIndex - 1]
+            val prevIdx = currentActiveTimingIndex - 1
+            val prev = currentSurahTimings[prevIdx]
+            currentActiveTimingIndex = prevIdx
             controller.seekTo(prev.startMs)
-            _state.update { it.copy(currentAyahNumber = prev.ayahNumber) }
+            val page = repository.getPageForAyah(prev.surahId, prev.ayahNumber) ?: _state.value.currentPageNumber
+            _state.update {
+                it.copy(
+                    currentAyahNumber = prev.ayahNumber,
+                    currentPageNumber = page
+                )
+            }
         } else if (controller.hasPreviousMediaItem()) {
             controller.seekToPreviousMediaItem()
         } else {
@@ -501,7 +670,7 @@ class TilawaController(
                     if (playing) {
                         handleVerseSyncAndRepeat(controller, pos)
                         tickCounter++
-                        if (tickCounter >= 5) { // 5 * 200ms = 1 second
+                        if (tickCounter >= 10) { // 10 * 100ms = 1 second
                             tickCounter = 0
                             listeningSecondsAccumulator++
                             if (listeningSecondsAccumulator >= 15) {
@@ -512,42 +681,103 @@ class TilawaController(
                         }
                     }
                 }
-                delay(200L)
+                delay(100L)
+            }
+        }
+    }
+
+    private fun findTimingIndexForPosition(positionMs: Long): Int {
+        val timings = currentSurahTimings
+        if (timings.isEmpty()) return -1
+        if (positionMs < timings.first().startMs) return 0
+        // Binary search for the last ayah whose startMs <= positionMs (O(log N), gap-free)
+        var lo = 0
+        var hi = timings.lastIndex
+        var ans = 0
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            if (timings[mid].startMs <= positionMs) {
+                ans = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        return ans
+    }
+
+    private fun syncStateToPosition(positionMs: Long) {
+        val idx = findTimingIndexForPosition(positionMs)
+        if (idx >= 0) {
+            currentActiveTimingIndex = idx
+            val timing = currentSurahTimings[idx]
+            val page = repository.getPageForAyah(timing.surahId, timing.ayahNumber) ?: _state.value.currentPageNumber
+            _state.update {
+                it.copy(
+                    currentAyahNumber = timing.ayahNumber,
+                    currentPageNumber = page
+                )
             }
         }
     }
 
     private fun handleVerseSyncAndRepeat(controller: MediaController, positionMs: Long) {
-        if (currentSurahTimings.isEmpty()) return
-        val idx = currentSurahTimings.indexOfFirst { positionMs in it.startMs..it.endMs }
-        if (idx >= 0) {
-            val timing = currentSurahTimings[idx]
-            if (idx != currentActiveTimingIndex) {
-                currentActiveTimingIndex = idx
-                _state.update { it.copy(currentAyahNumber = timing.ayahNumber) }
+        val idx = findTimingIndexForPosition(positionMs)
+        if (idx < 0) return
+
+        val timing = currentSurahTimings[idx]
+        if (idx != currentActiveTimingIndex) {
+            currentActiveTimingIndex = idx
+            val page = repository.getPageForAyah(timing.surahId, timing.ayahNumber) ?: _state.value.currentPageNumber
+            _state.update {
+                it.copy(
+                    currentAyahNumber = timing.ayahNumber,
+                    currentPageNumber = page
+                )
             }
-            // Check repeat loop at end of ayah / ayah range
-            val repeatOpt = _state.value.repeatOption
-            val rangeStart = _state.value.repeatRangeStartAyah
-            val rangeEnd = _state.value.repeatRangeEndAyah
-            if (repeatOpt != RepeatModeOption.ONCE) {
-                val loopEndTiming = if (rangeEnd != null) {
-                    currentSurahTimings.firstOrNull { it.ayahNumber == rangeEnd } ?: timing
+        }
+
+        // Stop cleanly at the exact final Ayah of today's Wird when in Wird-bounded listening mode
+        if (_state.value.isWirdBoundedMode &&
+            boundEndSurahId == timing.surahId &&
+            boundEndAyahNumber != null &&
+            timing.ayahNumber >= boundEndAyahNumber!! &&
+            positionMs >= timing.endMs - 140L
+        ) {
+            controller.pause()
+            if (_state.value.sleepTimerOption == SleepTimerOption.END_OF_WIRD) {
+                setSleepTimer(SleepTimerOption.OFF)
+            }
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    statusMessage = "أتممت الاستماع لورد اليوم بحمد الله"
+                )
+            }
+            return
+        }
+
+        // Check repeat loop at end of ayah / ayah range
+        val repeatOpt = _state.value.repeatOption
+        val rangeStart = _state.value.repeatRangeStartAyah
+        val rangeEnd = _state.value.repeatRangeEndAyah
+        if (repeatOpt != RepeatModeOption.ONCE) {
+            val loopEndTiming = if (rangeEnd != null) {
+                currentSurahTimings.firstOrNull { it.ayahNumber == rangeEnd } ?: timing
+            } else {
+                timing
+            }
+            val loopStartTiming = if (rangeStart != null) {
+                currentSurahTimings.firstOrNull { it.ayahNumber == rangeStart } ?: timing
+            } else {
+                timing
+            }
+            if (positionMs >= loopEndTiming.endMs - 160L) {
+                if (repeatOpt == RepeatModeOption.INFINITE || currentRepeatCompletedCount + 1 < repeatOpt.count) {
+                    currentRepeatCompletedCount++
+                    controller.seekTo(loopStartTiming.startMs)
                 } else {
-                    timing
-                }
-                val loopStartTiming = if (rangeStart != null) {
-                    currentSurahTimings.firstOrNull { it.ayahNumber == rangeStart } ?: timing
-                } else {
-                    timing
-                }
-                if (positionMs >= loopEndTiming.endMs - 220L) {
-                    if (repeatOpt == RepeatModeOption.INFINITE || currentRepeatCompletedCount + 1 < repeatOpt.count) {
-                        currentRepeatCompletedCount++
-                        controller.seekTo(loopStartTiming.startMs)
-                    } else {
-                        currentRepeatCompletedCount = 0
-                    }
+                    currentRepeatCompletedCount = 0
                 }
             }
         }

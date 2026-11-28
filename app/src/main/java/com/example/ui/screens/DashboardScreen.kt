@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -23,12 +28,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
@@ -45,30 +53,36 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.example.data.local.DailyWirdEntity
 import com.example.data.local.QuranCatalogData
 import com.example.domain.ArabicNormalizer
 import com.example.domain.HijriDateFormatter
 import com.example.domain.SplitMode
 import com.example.domain.WirdPlannerEngine
+import com.example.reminders.WirdReminderScheduler
 import com.example.ui.components.EmeraldHeroCard
 import com.example.ui.components.KhatmaProgressRing
 import com.example.ui.components.RubElHizbEmblem
+import com.example.ui.components.WirdiTimePickerDialog
 import com.example.ui.theme.LocalWirdiColors
 import com.example.ui.theme.QuranFontFamily
 import com.example.ui.viewmodel.WirdiUiState
@@ -86,11 +100,48 @@ fun DashboardScreen(
     onCatchUpMissed: () -> Unit,
     onRedistributeMissed: () -> Unit,
     onMarkAllPreviousDone: () -> Unit,
+    onSetPrimaryReminder: (Boolean, Int, Int) -> Unit,
+    onSetSecondaryReminder: (Boolean, Int, Int) -> Unit,
+    onSendTestReminder: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val extra = LocalWirdiColors.current
     val dash = uiState.dashboard
+    val prefs = uiState.preferences
     val today = dash.todayEpochDay
+
+    var showPrimaryTimePicker by remember { mutableStateOf(false) }
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingNotificationAction?.invoke()
+        } else {
+            onShowMessage("يرجى السماح بصلاحية الإشعارات لتفعيل التذكير اليومي")
+        }
+        pendingNotificationAction = null
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                action()
+            } else {
+                pendingNotificationAction = action
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            action()
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -157,6 +208,21 @@ fun DashboardScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                             }
+                        }
+
+                        IconButton(
+                            onClick = { showPrimaryTimePicker = true },
+                            modifier = Modifier.testTag("dashboard_reminder_bell_button")
+                        ) {
+                            Icon(
+                                imageVector = if (prefs.primaryReminderEnabled) {
+                                    Icons.Filled.NotificationsActive
+                                } else {
+                                    Icons.Filled.NotificationsNone
+                                },
+                                contentDescription = "ضبط وقت التذكير اليومي",
+                                tint = if (prefs.primaryReminderEnabled) extra.gold else MaterialTheme.colorScheme.onSurface
+                            )
                         }
 
                         IconButton(
@@ -475,6 +541,33 @@ fun DashboardScreen(
                 }
             }
 
+            // Daily Wird Reminder Quick Card (1-Tap Toggle + Exact Custom Time Picker + Test Notification)
+            item {
+                DailyReminderQuickCard(
+                    enabled = prefs.primaryReminderEnabled,
+                    hour = prefs.primaryReminderHour,
+                    minute = prefs.primaryReminderMinute,
+                    secondaryEnabled = prefs.secondaryReminderEnabled,
+                    secondaryHour = prefs.secondaryReminderHour,
+                    secondaryMinute = prefs.secondaryReminderMinute,
+                    onToggleEnabled = { newEnabled ->
+                        if (newEnabled) {
+                            runWithNotificationPermission {
+                                onSetPrimaryReminder(true, prefs.primaryReminderHour, prefs.primaryReminderMinute)
+                            }
+                        } else {
+                            onSetPrimaryReminder(false, prefs.primaryReminderHour, prefs.primaryReminderMinute)
+                        }
+                    },
+                    onPickCustomTime = { showPrimaryTimePicker = true },
+                    onSendTest = {
+                        runWithNotificationPermission {
+                            onSendTestReminder()
+                        }
+                    }
+                )
+            }
+
             // Bookmarks Quick Strip (if any)
             if (uiState.bookmarks.isNotEmpty()) {
                 item {
@@ -549,6 +642,170 @@ fun DashboardScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showPrimaryTimePicker) {
+        WirdiTimePickerDialog(
+            title = "اختيار وقت التذكير اليومي",
+            initialHour = prefs.primaryReminderHour,
+            initialMinute = prefs.primaryReminderMinute,
+            onDismiss = { showPrimaryTimePicker = false },
+            onConfirm = { pickedHour, pickedMinute ->
+                showPrimaryTimePicker = false
+                runWithNotificationPermission {
+                    onSetPrimaryReminder(true, pickedHour, pickedMinute)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DailyReminderQuickCard(
+    enabled: Boolean,
+    hour: Int,
+    minute: Int,
+    secondaryEnabled: Boolean,
+    secondaryHour: Int,
+    secondaryMinute: Int,
+    onToggleEnabled: (Boolean) -> Unit,
+    onPickCustomTime: () -> Unit,
+    onSendTest: () -> Unit
+) {
+    val extra = LocalWirdiColors.current
+    val formattedTime = WirdReminderScheduler.formatArabicTime12h(hour, minute)
+    val nextSummary = remember(enabled, hour, minute) {
+        if (enabled) WirdReminderScheduler.formatNextReminderSummaryAr(hour, minute) else null
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dashboard_daily_reminder_card"),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (enabled) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        ),
+        border = BorderStroke(
+            width = if (enabled) 1.2.dp else 1.dp,
+            color = if (enabled) extra.gold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (enabled) extra.goldContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (enabled) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone,
+                                contentDescription = "التذكير اليومي بالورد",
+                                tint = if (enabled) extra.gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "التذكير اليومي بالورد",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (enabled) {
+                                "مفعّل يومياً • الساعة $formattedTime"
+                            } else {
+                                "حدّد وقتاً ثابتاً يومياً ليذكّرك التطبيق بوردك"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    modifier = Modifier.testTag("dashboard_reminder_switch")
+                )
+            }
+
+            if (nextSummary != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = extra.gold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "التذكير القادم: $nextSummary${
+                                if (secondaryEnabled) {
+                                    " • ومسائي ${WirdReminderScheduler.formatArabicTime12h(secondaryHour, secondaryMinute)}"
+                                } else ""
+                            }",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = onPickCustomTime,
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .testTag("dashboard_pick_reminder_time_button")
+                ) {
+                    Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (enabled) "تغيير الوقت ($formattedTime)" else "اختيار وقت التذكير")
+                }
+                if (enabled) {
+                    OutlinedButton(
+                        onClick = onSendTest,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("dashboard_test_reminder_button")
+                    ) {
+                        Text("تجربة الإشعار", maxLines = 1)
                     }
                 }
             }

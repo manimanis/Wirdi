@@ -47,13 +47,15 @@
             android:name=".reminders.WirdReminderReceiver"
             android:exported="false" />
 
-        <!-- Re-schedule local reminders after device reboot -->
+        <!-- Re-schedule local reminders after device reboot or time/timezone change -->
         <receiver
             android:name=".reminders.BootReminderReceiver"
             android:enabled="true"
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
     </application>

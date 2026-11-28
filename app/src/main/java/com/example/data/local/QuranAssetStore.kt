@@ -41,6 +41,9 @@ class QuranAssetStore(private val context: Context) {
     private var pagesMap: Map<Int, List<AyahEntity>> = emptyMap()
 
     @Volatile
+    private var ayahKeyToPageMap: Map<Int, Int> = emptyMap()
+
+    @Volatile
     private var pageWeightsList: List<PageWeightInfo> = emptyList()
 
     @Volatile
@@ -87,10 +90,13 @@ class QuranAssetStore(private val context: Context) {
     private fun applyAyahsLocked(ayahs: List<AyahEntity>) {
         allAyahsList = ayahs
         val grouped = HashMap<Int, ArrayList<AyahEntity>>(604)
+        val ayahToPage = HashMap<Int, Int>(ayahs.size)
         for (a in ayahs) {
             grouped.getOrPut(a.pageNumber) { ArrayList(12) }.add(a)
+            ayahToPage[(a.surahId shl 10) or a.ayahNumber] = a.pageNumber
         }
         pagesMap = grouped
+        ayahKeyToPageMap = ayahToPage
 
         val weights = ArrayList<PageWeightInfo>(grouped.size)
         for (page in 1..QuranCatalogData.TOTAL_PAGES) {
@@ -164,6 +170,21 @@ class QuranAssetStore(private val context: Context) {
     fun getAyahsForPage(page: Int): List<AyahEntity> {
         if (!loaded) loadSynchronously()
         return pagesMap[page] ?: emptyList()
+    }
+
+    fun getPageForAyah(surahId: Int, ayahNumber: Int): Int? {
+        if (!loaded) loadSynchronously()
+        return ayahKeyToPageMap[(surahId shl 10) or ayahNumber]
+    }
+
+    fun getFirstAyahOnPage(page: Int): AyahEntity? {
+        if (!loaded) loadSynchronously()
+        return pagesMap[page]?.firstOrNull()
+    }
+
+    fun getLastAyahOnPage(page: Int): AyahEntity? {
+        if (!loaded) loadSynchronously()
+        return pagesMap[page]?.lastOrNull()
     }
 
     fun getPageWeights(): List<PageWeightInfo> {
