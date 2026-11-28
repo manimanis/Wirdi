@@ -498,6 +498,19 @@ class WirdiViewModel(
         }
     }
 
+    fun toggleCompatibilityAudioEngine() {
+        tilawaController.toggleCompatibilityAudioEngine()
+    }
+
+    fun dismissTilawaStatus() {
+        tilawaController.clearStatusMessage()
+    }
+
+    fun playFatihaQuickStart() {
+        setCurrentMushafPage(1)
+        tilawaController.playSurah(surahId = 1, startAyah = 1, isWirdMode = false)
+    }
+
     fun setAudioSpeed(speed: Float) = tilawaController.setPlaybackSpeed(speed)
     fun setAudioRepeat(option: RepeatModeOption) = tilawaController.setRepeatOption(option)
     fun setAudioSleepTimer(option: SleepTimerOption) = tilawaController.setSleepTimer(option)

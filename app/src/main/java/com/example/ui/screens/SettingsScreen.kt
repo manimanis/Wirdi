@@ -548,19 +548,19 @@ fun SettingsScreen(
 
             // 4. Offline Audio Pack & Mushaf Text Integrity
             item {
-                SettingsSectionCard(title = "التلاوة المحلية وسلامة النص القرآني") {
+                SettingsSectionCard(title = "التلاوة الصوتية وسلامة النص القرآني") {
                     Text(
                         text = "القارئ الحالي: ${tilawaState.reciterName} (${
                             ArabicNormalizer.toArabicDigits(tilawaState.availableSurahCount)
-                        } سورة متاحة بدون إنترنت)",
+                        } سورة ${if (tilawaState.isUsingBundledDefault) "عبر الإنترنت" else "متاحة"})",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (tilawaState.isUsingBundledDefault) {
-                            "تلاوة الشيخ سعد الغامدي مدمجة افتراضياً مع توقيت متزامن للآيات (١١٤ سورة). يمكنك استيراد مجلد محلي لإضافة بقية السور أو اختيار قارئ آخر."
+                            "تعمل تلاوة الشيخ سعد الغامدي (١١٤ سورة كاملة) عبر الاتصال بالإنترنت لتقليل حجم التطبيق مع مزامنة دقيقة للآيات، ويمكنك اختيارياً استيراد مجلد محلي للاستماع بدون إنترنت."
                         } else {
-                            "تعمل الحزمة المحلية مع مزامنة الآيات وتلاوة الشيخ سعد الغامدي كاحتياط."
+                            "تعمل الحزمة المحلية مع مزامنة الآيات وتلاوة الشيخ سعد الغامدي عبر الإنترنت كاحتياط."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -678,12 +678,12 @@ fun SettingsScreen(
                         )
                         Column {
                             Text(
-                                text = "تطبيق «وِردي» يعمل ١٠٠٪ بدون إنترنت",
+                                text = "المصحف والختمة بدون إنترنت • التلاوة عبر الاتصال",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "صلاحية الإنترنت محذوفة تماماً من التطبيق. لا توجد إعلانات ولا تتبع ولا جمع بيانات؛ جميع قراءاتك وملاحظاتك تبقى في جهازك فقط.",
+                                text = "النص القرآني الكامل وخطط الختمة تعمل بدون إنترنت، ويُستخدم الاتصال فقط لبث التلاوة الصوتية دون إثقال حجم ملف التطبيق. لا إعلانات ولا تتبع لبياناتك.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

@@ -7,28 +7,38 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 
 /**
- * Discovers the offline bundled Saad Al-Ghamdi (سعد الغامدي) Opus recitation assets
- * and parses the complete 114-Surah / 6,236-Ayah timing map from app assets.
+ * Provides online HTTPS streaming URLs for all 114 Surahs recited by Sheikh Saad Al-Ghamdi
+ * (الشيخ سعد الغامدي) — keeping audio files out of the APK so the install stays lightweight —
+ * while parsing the tiny bundled 114-Surah / 6,236-Ayah timing map for instant verse-by-verse
+ * highlighting and automatic page-turning synchronization.
  */
 object BundledRecitationCatalog {
-    const val DEFAULT_RECITER_ID = "saad_al_ghamdi_bundled"
+    const val DEFAULT_RECITER_ID = "saad_al_ghamdi_stream"
     const val DEFAULT_RECITER_NAME = "الشيخ سعد الغامدي"
-    const val AUDIO_ASSET_DIR = "audio/saad_ghamdi"
     const val TIMINGS_ASSET_FILE = "saad_ghamdi_timings.tsv"
 
-    private val surahFileRegex = Regex("^(\\d{3})\\.(ogg|opus|mp3|m4a)$", RegexOption.IGNORE_CASE)
+    // Primary stream (mp3quran.net) matches saad_ghamdi_timings.tsv millisecond timestamps exactly
+    private const val PRIMARY_STREAM_BASE = "https://server7.mp3quran.net/s_gmd"
+    // Mirror fallback if primary host is temporarily unreachable on a carrier network
+    private const val FALLBACK_STREAM_BASE = "https://download.quranicaudio.com/quran/sa3d_al-ghaamidi/complete"
 
-    fun discoverBundledSurahUris(context: Context): Map<Int, Uri> {
+    fun getPrimaryStreamUrl(surahId: Int): String =
+        "$PRIMARY_STREAM_BASE/%03d.mp3".format(surahId.coerceIn(1, 114))
+
+    fun getFallbackStreamUrl(surahId: Int): String =
+        "$FALLBACK_STREAM_BASE/%03d.mp3".format(surahId.coerceIn(1, 114))
+
+    fun buildDefaultOnlineSurahUris(): Map<Int, Uri> {
         val result = linkedMapOf<Int, Uri>()
-        val files = runCatching { context.assets.list(AUDIO_ASSET_DIR) }.getOrNull().orEmpty()
-        files.sorted().forEach { name ->
-            val match = surahFileRegex.matchEntire(name) ?: return@forEach
-            val surahId = match.groupValues[1].toIntOrNull() ?: return@forEach
-            if (surahId in 1..114) {
-                result[surahId] = Uri.parse("asset:///$AUDIO_ASSET_DIR/$name")
-            }
+        for (surahId in 1..114) {
+            result[surahId] = Uri.parse(getPrimaryStreamUrl(surahId))
         }
         return result
+    }
+
+    fun isRemoteUri(uri: Uri?): Boolean {
+        val scheme = uri?.scheme?.lowercase()
+        return scheme == "https" || scheme == "http"
     }
 
     fun loadAllBundledTimings(context: Context): Map<Int, List<AudioTimingEntity>> {
@@ -53,7 +63,7 @@ object BundledRecitationCatalog {
                                             reciterId = DEFAULT_RECITER_ID,
                                             surahId = surahId,
                                             ayahNumber = ayahNum,
-                                            fileRef = "%03d.ogg".format(surahId),
+                                            fileRef = "%03d.mp3".format(surahId),
                                             startMs = startMs,
                                             endMs = endMs
                                         )

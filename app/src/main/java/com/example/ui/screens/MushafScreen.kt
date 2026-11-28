@@ -444,6 +444,9 @@ fun MushafScreen(
                 onSeekBy = { viewModel.tilawaController.seekBy(it) },
                 onSeekTo = { viewModel.tilawaController.seekTo(it) },
                 onPlayTodaysWird = { viewModel.playTodaysWirdAudio() },
+                onPlayFatihaQuick = { viewModel.playFatihaQuickStart() },
+                onDismissStatus = { viewModel.dismissTilawaStatus() },
+                onToggleCompatibilityEngine = { viewModel.toggleCompatibilityAudioEngine() },
                 onSpeedSelected = { viewModel.setAudioSpeed(it) },
                 onRepeatSelected = { viewModel.setAudioRepeat(it) },
                 onSleepTimerSelected = { viewModel.setAudioSleepTimer(it) },
@@ -1242,9 +1245,10 @@ private fun MushafSinglePage(
 
                         when (ayahDisplayMode) {
                             AyahDisplayMode.PARAGRAPH -> {
-                                // Continuous Madinah Mushaf paragraph with clickable verses, golden medallions & live recitation sync
+                                // Continuous Madinah Mushaf paragraph with clickable verses, compact colored ayah numbers & live recitation sync
                                 val inkColor = MaterialTheme.colorScheme.onSurface
-                                val goldColor = extra.gold
+                                val ayahNumberColor = extra.ayahNumberColor
+                                val ayahNumberSizeSp = (fontSizeSp * 0.66f).coerceAtLeast(12f)
                                 val highlightColor = extra.ayahHighlight
                                 val bringIntoViewRequester = remember { BringIntoViewRequester() }
                                 var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -1254,7 +1258,8 @@ private fun MushafSinglePage(
                                     activeTilawaSurahId,
                                     activeTilawaAyahNum,
                                     inkColor,
-                                    goldColor,
+                                    ayahNumberColor,
+                                    ayahNumberSizeSp,
                                     highlightColor,
                                     quranFontFamily
                                 ) {
@@ -1281,8 +1286,10 @@ private fun MushafSinglePage(
                                                 append(ayah.textUthmani)
                                                 withStyle(
                                                     SpanStyle(
-                                                        color = goldColor,
+                                                        color = ayahNumberColor,
                                                         background = bg,
+                                                        fontSize = ayahNumberSizeSp.sp,
+                                                        fontWeight = FontWeight.Medium,
                                                         fontFamily = quranFontFamily
                                                     )
                                                 ) {
@@ -1359,10 +1366,24 @@ private fun MushafSinglePage(
                                                 null
                                             }
                                         ) {
-                                            val verseAnnotated = remember(ayah, extra.gold, MaterialTheme.colorScheme.onSurface, quranFontFamily) {
+                                            val ayahNumberSizeSp = (fontSizeSp * 0.66f).coerceAtLeast(12f)
+                                            val verseAnnotated = remember(
+                                                ayah,
+                                                extra.ayahNumberColor,
+                                                ayahNumberSizeSp,
+                                                MaterialTheme.colorScheme.onSurface,
+                                                quranFontFamily
+                                            ) {
                                                 buildAnnotatedString {
                                                     append(ayah.textUthmani)
-                                                    withStyle(SpanStyle(color = extra.gold, fontFamily = quranFontFamily)) {
+                                                    withStyle(
+                                                        SpanStyle(
+                                                            color = extra.ayahNumberColor,
+                                                            fontSize = ayahNumberSizeSp.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            fontFamily = quranFontFamily
+                                                        )
+                                                    ) {
                                                         append(ArabicNormalizer.formatAyahEndMark(ayah.ayahNumber))
                                                     }
                                                 }
@@ -1495,6 +1516,9 @@ private fun TilawaBottomBar(
     onSeekBy: (Long) -> Unit,
     onSeekTo: (Long) -> Unit,
     onPlayTodaysWird: () -> Unit,
+    onPlayFatihaQuick: () -> Unit,
+    onDismissStatus: () -> Unit,
+    onToggleCompatibilityEngine: () -> Unit,
     onSpeedSelected: (Float) -> Unit,
     onRepeatSelected: (RepeatModeOption) -> Unit,
     onSleepTimerSelected: (SleepTimerOption) -> Unit,
@@ -1517,30 +1541,117 @@ private fun TilawaBottomBar(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(color = extra.parchmentBorder.copy(alpha = 0.45f))
 
+            // Full, readable multi-line status / missing-surah / muted-volume banner (never truncated)
+            AnimatedVisibility(visible = !tilawaState.statusMessage.isNullOrBlank()) {
+                val msg = tilawaState.statusMessage.orEmpty()
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("tilawa_status_banner"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(0.8.dp, extra.gold.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = msg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = onDismissStatus,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "إغلاق التنبيه",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        if (tilawaState.isMissingSurahNotice) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onPlayFatihaQuick,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("tilawa_try_fatiha_button")
+                                ) {
+                                    Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("تشغيل الفاتحة", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                                OutlinedButton(
+                                    onClick = onPickLocalAudioFolder,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("استيراد السور", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Slim Compact Audio Mini Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onToggleExpand() }
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary,
+                Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
                         .clickable { onPlayPause() }
-                        .testTag("tilawa_play_pause_button")
+                        .testTag("tilawa_play_pause_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (tilawaState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (tilawaState.isPlaying) "إيقاف مؤقت" else "تشغيل التلاوة",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (tilawaState.isBuffering && !tilawaState.isPlaying) {
+                                CircularProgressIndicator(
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (tilawaState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (tilawaState.isPlaying) "إيقاف مؤقت" else "تشغيل التلاوة",
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1553,7 +1664,7 @@ private fun TilawaBottomBar(
                                 }"
                             tilawaState.hasLocalAudioPack ->
                                 "${tilawaState.reciterName} • سورة $pageSurahName"
-                            else -> "التلاوة الصوتية بدون إنترنت"
+                            else -> "التلاوة الصوتية عبر الإنترنت"
                         },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
@@ -1561,9 +1672,12 @@ private fun TilawaBottomBar(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = tilawaState.statusMessage ?: if (tilawaState.hasLocalAudioPack) {
+                        text = if (tilawaState.isBuffering && !tilawaState.isPlaying) {
+                            "جارٍ الاتصال ببث التلاوة عبر الإنترنت..."
+                        } else if (tilawaState.hasLocalAudioPack) {
                             buildString {
                                 append(tilawaState.reciterName)
+                                append(if (tilawaState.isUsingBundledDefault) " • بث مباشر" else " • محلي")
                                 append(" • ${tilawaState.playbackSpeed}×")
                                 append(" • ${tilawaState.repeatOption.labelAr}")
                                 tilawaState.sleepRemainingSeconds?.let { sec ->
@@ -1571,7 +1685,7 @@ private fun TilawaBottomBar(
                                 }
                             }
                         } else {
-                            "اضغط لاستيراد حزمة تلاوة محلية"
+                            "اضغط للاستماع عبر الإنترنت أو استيراد مجلد محلي"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1739,6 +1853,43 @@ private fun TilawaBottomBar(
                         }
                     }
 
+                    // Device Compatibility Audio Engine Toggle (for Redmi / MediaTek / MIUI devices)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "محرك الصوت التوافقي (أجهزة Redmi / MIUI)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (tilawaState.isUsingCompatibilityPlayer) {
+                                        "مفعّل: يستخدم مشغل النظام الأصلي MediaPlayer"
+                                    } else {
+                                        "جرّب تفعيله إذا لم يصدر صوت على هاتفك"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = tilawaState.isUsingCompatibilityPlayer,
+                                onCheckedChange = { onToggleCompatibilityEngine() },
+                                modifier = Modifier.testTag("tilawa_compatibility_engine_switch")
+                            )
+                        }
+                    }
+
                     if (!tilawaState.isUsingBundledDefault && tilawaState.bundledSurahCount > 0) {
                         OutlinedButton(
                             onClick = onResetToDefaultReciter,
@@ -1746,7 +1897,7 @@ private fun TilawaBottomBar(
                                 .fillMaxWidth()
                                 .testTag("tilawa_reset_default_reciter_button")
                         ) {
-                            Text("العودة للقارئ الافتراضي: الشيخ سعد الغامدي (بدون إنترنت)")
+                            Text("العودة للقارئ الافتراضي: الشيخ سعد الغامدي (عبر الإنترنت)")
                         }
                     }
                 }

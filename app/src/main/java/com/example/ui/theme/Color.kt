@@ -62,6 +62,13 @@ val NightOledInk = Color(0xFFD6CEBE)
 val NightOledGold = Color(0xFFC8A960)
 val NightOledBorder = Color(0xFF3A321F)
 
+// Dedicated Ayah end-number colors (refined manuscript teal-emerald, distinct from verse ink & gold borders)
+val PaperAyahNumber = Color(0xFF156B5C)
+val SepiaAyahNumber = Color(0xFF1E6352)
+val OledAyahNumber = Color(0xFF56C2A8)
+val NightCharcoalAyahNumber = Color(0xFF5FB89F)
+val NightOledAyahNumber = Color(0xFF52A890)
+
 // Semantic status colors
 val AlertAmberLight = Color(0xFF9A5B00)
 val AlertAmberContainerLight = Color(0xFFFFEED6)
@@ -77,6 +84,7 @@ data class WirdiExtraColors(
     val mushafPaper: Color,
     val parchmentBorder: Color,
     val ayahHighlight: Color,
+    val ayahNumberColor: Color,
     val alertAccent: Color,
     val alertContainer: Color,
     val isDark: Boolean

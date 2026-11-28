@@ -638,7 +638,7 @@ fun DashboardScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "١٠٠٪ بدون إنترنت • بدون إعلانات • نص برواية حفص عن عاصم",
+                            text = "المصحف بدون إنترنت • التلاوة عبر الشبكة • نص برواية حفص عن عاصم",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
